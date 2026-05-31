@@ -8,10 +8,10 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import eu.kanade.tachiyomi.core.translate.ocr.CtdOcrEngine
 import eu.kanade.tachiyomi.core.translate.ocr.LineInfo
 import eu.kanade.tachiyomi.core.translate.ocr.MlKitOcrEngine
+import eu.kanade.tachiyomi.core.translate.ocr.MlKitRecognizer
 import eu.kanade.tachiyomi.core.translate.ocr.OcrEngine
 import eu.kanade.tachiyomi.core.translate.ocr.OcrEngineInfo
 import eu.kanade.tachiyomi.core.translate.ocr.Orientation
-import eu.kanade.tachiyomi.core.translate.ocr.MlKitRecognizer
 import eu.kanade.tachiyomi.core.translate.ocr.PaddleRecognizer
 import eu.kanade.tachiyomi.core.translate.ocr.RecognizerInfo
 import eu.kanade.tachiyomi.core.translate.ocr.TextRecognizer
@@ -513,6 +513,7 @@ object TranslationEngine {
     private const val TAG = "TranslationEngine"
     private const val MASK_INFLATE_RATIO = 0.12f
     private const val MASK_INFLATE_MIN_PX = 2
+
     // Max landscape-widen for a vertical bubble's render box (× its own width).
     // Higher = roomier English but more spill past a narrow bubble; lower =
     // text stays tighter to the bubble. 3× balances readability vs overflow.

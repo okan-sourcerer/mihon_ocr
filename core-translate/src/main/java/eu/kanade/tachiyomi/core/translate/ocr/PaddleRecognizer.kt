@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.core.translate.ocr.paddle.PaddleModelSpec
 import eu.kanade.tachiyomi.core.translate.ocr.paddle.PaddleModelStorage
 import eu.kanade.tachiyomi.core.translate.ocr.paddle.PaddleRecognizerSession
 import eu.kanade.tachiyomi.core.translate.tlog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +20,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
 
 /**
  * PaddleOCR (PP-OCRv5) recognizer: per-language ONNX rec models with their own
