@@ -171,6 +171,12 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             .firstOrNull { it.item == page }
 
     /**
+     * Returns the holder for the page currently centered in the pager, if any.
+     */
+    fun getCurrentPagerPageHolder(): PagerPageHolder? =
+        (currentPage as? ReaderPage)?.let(::getPageHolder)
+
+    /**
      * Called when a new page (either a [ReaderPage] or [ChapterTransition]) is marked as active
      */
     private fun onPageChange(position: Int) {

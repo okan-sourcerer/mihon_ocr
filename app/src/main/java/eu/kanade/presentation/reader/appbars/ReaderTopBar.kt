@@ -22,6 +22,11 @@ fun ReaderTopBar(
     onOpenInWebView: (() -> Unit)?,
     onOpenInBrowser: (() -> Unit)?,
     onShare: (() -> Unit)?,
+    translateEnabled: Boolean,
+    onToggleTranslate: () -> Unit,
+    onRefreshTranslate: () -> Unit,
+    onPickTranslateModel: () -> Unit,
+    onPickTranslateLanguage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AppBar(
@@ -75,6 +80,33 @@ fun ReaderTopBar(
                                 ),
                             )
                         }
+                        add(
+                            AppBar.OverflowAction(
+                                title = stringResource(MR.strings.translate_action_translate_page)
+                                    .let { if (translateEnabled) "✓ $it" else it },
+                                onClick = onToggleTranslate,
+                            ),
+                        )
+                        if (translateEnabled) {
+                            add(
+                                AppBar.OverflowAction(
+                                    title = stringResource(MR.strings.translate_action_refresh),
+                                    onClick = onRefreshTranslate,
+                                ),
+                            )
+                        }
+                        add(
+                            AppBar.OverflowAction(
+                                title = stringResource(MR.strings.translate_action_pick_language),
+                                onClick = onPickTranslateLanguage,
+                            ),
+                        )
+                        add(
+                            AppBar.OverflowAction(
+                                title = stringResource(MR.strings.translate_action_pick_model),
+                                onClick = onPickTranslateModel,
+                            ),
+                        )
                     }
                     .build(),
             )

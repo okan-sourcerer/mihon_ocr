@@ -15,6 +15,7 @@ import eu.kanade.domain.manga.model.readingMode
 import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.service.TrackPreferences
+import eu.kanade.tachiyomi.core.translate.TranslationEngine
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
@@ -108,6 +109,73 @@ class ReaderViewModel @JvmOverloads constructor(
 
     private val eventChannel = Channel<Event>()
     val eventFlow = eventChannel.receiveAsFlow()
+
+    private val mutableTranslateEnabled = MutableStateFlow(false)
+    val translateEnabled = mutableTranslateEnabled.asStateFlow()
+
+    private val mutableTranslateConsentRequested = MutableStateFlow(false)
+
+    /** When true, the first-run model-download dialog is shown. */
+    val translateConsentRequested = mutableTranslateConsentRequested.asStateFlow()
+
+    private val mutableTranslateLanguagePickerOpen = MutableStateFlow(false)
+
+    /** When true, the series-wide source-language picker dialog is shown. */
+    val translateLanguagePickerOpen = mutableTranslateLanguagePickerOpen.asStateFlow()
+
+    fun setTranslateLanguagePickerOpen(open: Boolean) {
+        mutableTranslateLanguagePickerOpen.value = open
+    }
+
+    /** Last source language we warned was missing a model, to avoid per-page spam. */
+    private var notifiedMissingModelLang: String? = null
+
+    /** Recognizer+lang combos we've already warned fell back to ML Kit (dedupe). */
+    private val notifiedRecognizerFallback = mutableSetOf<String>()
+
+    /**
+     * Surface a "model not downloaded" message once per language (translation
+     * fires per page, so dedupe). Reset whenever the language/toggle changes.
+     */
+    fun notifyTranslateModelMissing(sourceLang: String) {
+        if (notifiedMissingModelLang == sourceLang) return
+        notifiedMissingModelLang = sourceLang
+        eventChannel.trySend(Event.TranslateModelMissing(sourceLang))
+    }
+
+    fun toggleTranslate(): Boolean {
+        val newValue = !mutableTranslateEnabled.value
+        mutableTranslateEnabled.value = newValue
+        notifiedMissingModelLang = null
+        notifiedRecognizerFallback.clear()
+        return newValue
+    }
+
+    fun setTranslateEnabled(enabled: Boolean) {
+        mutableTranslateEnabled.value = enabled
+        notifiedMissingModelLang = null
+    }
+
+    fun requestTranslateConsent(show: Boolean) {
+        mutableTranslateConsentRequested.value = show
+    }
+
+    /**
+     * OCR source language for the current series: "ja"/"ko"/"zh" or
+     * [eu.kanade.tachiyomi.core.translate.TranslationEngine.SOURCE_AUTO]. Read by
+     * the page holders when triggering translation; settable from the reader
+     * menu's language dialog.
+     */
+    fun translateSourceLang(): String {
+        val mangaId = manga?.id ?: return eu.kanade.tachiyomi.core.translate.TranslationEngine.SOURCE_AUTO
+        return readerPreferences.translateSourceLang(mangaId).get()
+    }
+
+    fun setTranslateSourceLang(lang: String) {
+        val mangaId = manga?.id ?: return
+        readerPreferences.translateSourceLang(mangaId).set(lang)
+        notifiedMissingModelLang = null
+    }
 
     /**
      * The manga loaded in the reader. It can be null when instantiated for a short time.
@@ -241,6 +309,17 @@ class ReaderViewModel @JvmOverloads constructor(
                     currentChapter.requestedPage = currentChapter.chapter.last_page_read
                 }
                 chapterId = currentChapter.chapter.id!!
+            }
+            .launchIn(viewModelScope)
+
+        // Warn once (per recognizer+lang) when a page had to fall back to ML Kit
+        // because the selected recognizer's model isn't downloaded — otherwise
+        // the user can't tell their PaddleOCR choice silently isn't being used.
+        TranslationEngine.recognizerFallbacks
+            .onEach { fb ->
+                if (notifiedRecognizerFallback.add("${fb.recognizerId}:${fb.lang}")) {
+                    eventChannel.trySend(Event.RecognizerModelMissing(fb.recognizerId))
+                }
             }
             .launchIn(viewModelScope)
     }
@@ -979,6 +1058,8 @@ class ReaderViewModel @JvmOverloads constructor(
         data object ReloadViewerChapters : Event
         data object PageChanged : Event
         data class SetOrientation(val orientation: Int) : Event
+        data class TranslateModelMissing(val sourceLang: String) : Event
+        data class RecognizerModelMissing(val recognizerId: String) : Event
         data class SetCoverResult(val result: SetAsCoverResult) : Event
 
         data class SavedImage(val result: SaveImageResult) : Event

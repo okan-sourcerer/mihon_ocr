@@ -4,22 +4,17 @@
     <img src="./.github/assets/logo.png" alt="Mihon logo" title="Mihon logo" width="80"/>
 </a>
 
-# Mihon [App](#)
+# Mihon OCR [App](#)
 
 ### Full-featured reader
 Discover and read manga, webtoons, comics, and more – easier than ever on your Android device.
 
-[![Discord server](https://img.shields.io/discord/1195734228319617024.svg?label=&labelColor=6A7EC2&color=7389D8&logo=discord&logoColor=FFFFFF)](https://discord.gg/mihon)
-[![GitHub downloads](https://img.shields.io/github/downloads/mihonapp/mihon/total?label=downloads&labelColor=27303D&color=0D1117&logo=github&logoColor=FFFFFF&style=flat)](https://mihon.app/download)
-
-[![CI](https://img.shields.io/github/actions/workflow/status/mihonapp/mihon/build.yml?labelColor=27303D)](https://github.com/mihonapp/mihon/actions/workflows/build_push.yml)
-[![License: Apache-2.0](https://img.shields.io/github/license/mihonapp/mihon?labelColor=27303D&color=0877d2)](/LICENSE)
-[![Translation status](https://img.shields.io/weblate/progress/mihon?labelColor=27303D&color=946300)](https://hosted.weblate.org/engage/mihon/)
+[![CI](https://img.shields.io/github/actions/workflow/status/okan-sourcerer/mihon_ocr/build.yml?labelColor=27303D)](https://github.com/okan-sourcerer/mihon_ocr/actions/workflows/build_push.yml)
+[![License: Apache-2.0](https://img.shields.io/github/license/okan-sourcerer/mihon_ocr?labelColor=27303D&color=0877d2)](/LICENSE)
 
 ## Download
 
-[![Mihon Stable](https://img.shields.io/github/release/mihonapp/mihon.svg?maxAge=3600&label=Stable&labelColor=06599d&color=043b69)](https://mihon.app/download)
-[![Mihon Beta](https://img.shields.io/github/v/release/mihonapp/mihon-preview.svg?maxAge=3600&label=Beta&labelColor=2c2c47&color=1c1c39)](https://mihon.app/download)
+[![Mihon Stable](https://img.shields.io/github/release/okan-sourcerer/mihon_ocr.svg?maxAge=3600&label=Stable&labelColor=06599d&color=043b69)](https://github.com/okan-sourcerer/mihon_ocr/releases)
 
 *Requires Android 8.0 or higher.*
 
@@ -38,23 +33,37 @@ Discover and read manga, webtoons, comics, and more – easier than ever on your
 
 </div>
 
+## What this fork adds
+
+On-device, offline **OCR translation** built into the reader — it detects the text on a page, translates it, and draws the translation in place over the original art. No servers; every model runs locally on your device.
+
+<div align="left">
+
+* **In-reader translation overlay** — masks the original text, samples the bubble's background colour, and renders auto-sized translated text with a contrasting outline so it stays readable on any art. Works in both the paged and webtoon (continuous) viewers; webtoon mode stitches bubbles that span a page break.
+* **Pluggable pipeline**, configurable in *Settings → Translation*:
+    * *Text detection*: ML Kit (bundled) or **Comic Text Detector** (downloadable, manga-trained, higher recall).
+    * *Text recognition*: ML Kit (bundled) or **PaddleOCR** (downloadable per language; also reads vertical Japanese/Chinese).
+    * *Translation*: ML Kit (bundled) or **OPUS-MT** (downloadable, higher quality; full and lightweight variants).
+* **Languages**: Japanese, Korean, and Chinese → English, with automatic source-language detection or a per-series override.
+* **Honorific preservation** (optional) — keeps terms like *-san*, *-kun*, *senpai*, *sunbae*, *oppa*, *noona* romanized instead of letting them get dropped in translation.
+* **Per-language model management** — download or delete each model, and clear all translation data, from settings.
+
+</div>
+
+> ⚠️ Experimental and a personal project: translation quality depends on the source art and the models you enable, and it's currently focused on CJK → English.
+
 ## Contributing
 
 [Code of conduct](./CODE_OF_CONDUCT.md) · [Contributing guide](./CONTRIBUTING.md)
 
 Pull requests are welcome. For major changes, please open an issue first to discuss what you would like to change.
 
-Before reporting a new issue, take a look at the [FAQ](https://mihon.app/docs/faq/general), the [changelog](https://mihon.app/changelogs/) and the already opened [issues](https://github.com/mihonapp/mihon/issues); if you got any questions, join our [Discord server](https://discord.gg/mihon).
+Before reporting a new issue, take a look at the [FAQ](https://mihon.app/docs/faq/general), the [changelog](https://mihon.app/changelogs/) and the already opened [issues](https://github.com/okan-sourcerer/mihon_ocr/issues).
 
-
-### Repositories
-
-[![mihonapp/website - GitHub](https://github-readme-stats.vercel.app/api/pin/?username=mihonapp&repo=website&bg_color=161B22&text_color=c9d1d9&title_color=0877d2&icon_color=0877d2&border_radius=8&hide_border=true&description_lines_count=2)](https://github.com/mihonapp/website/)
-[![mihonapp/bitmap.kt - GitHub](https://github-readme-stats.vercel.app/api/pin/?username=mihonapp&repo=bitmap.kt&bg_color=161B22&text_color=c9d1d9&title_color=0877d2&icon_color=0877d2&border_radius=8&hide_border=true&description_lines_count=2)](https://github.com/mihonapp/bitmap.kt/)
 
 ### Credits
 
-Thank you to all the people who have contributed!
+Based on [Mihon](https://github.com/mihonapp/mihon) by [Mihon Open Source Project](https://github.com/mihonapp).
 
 <a href="https://github.com/mihonapp/mihon/graphs/contributors">
     <img src="https://contrib.rocks/image?repo=mihonapp/mihon" alt="Mihon app contributors" title="Mihon app contributors" width="800"/>

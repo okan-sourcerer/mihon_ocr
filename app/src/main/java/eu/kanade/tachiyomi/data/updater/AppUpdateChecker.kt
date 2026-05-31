@@ -44,7 +44,7 @@ val GITHUB_REPO: String by lazy {
     if (isPreviewBuildType) {
         "mihonapp/mihon-preview"
     } else {
-        "mihonapp/mihon"
+        "okan-sourcerer/mihon_ocr"
     }
 }
 

@@ -9,7 +9,7 @@ import tachiyomi.core.common.preference.getEnum
 import tachiyomi.i18n.MR
 
 class ReaderPreferences(
-    preferenceStore: PreferenceStore,
+    private val preferenceStore: PreferenceStore,
 ) {
 
     // region General
@@ -35,6 +35,41 @@ class ReaderPreferences(
     val drawUnderCutout: Preference<Boolean> = preferenceStore.getBoolean("cutout_short", true)
 
     val keepScreenOn: Preference<Boolean> = preferenceStore.getBoolean("pref_keep_screen_on_key", false)
+
+    /**
+     * Whether the user has acknowledged the one-time translation model
+     * download. We show the download confirmation dialog only when this is
+     * false; on confirm we set it to true.
+     */
+    val translateModelsConsented: Preference<Boolean> =
+        preferenceStore.getBoolean("pref_translate_models_consented", false)
+
+    /** Persists which [eu.kanade.tachiyomi.core.translate.TranslationProvider] is active. */
+    val translateProviderId: Preference<String> =
+        preferenceStore.getString("pref_translate_provider_id", "mlkit")
+
+    /** Persists which OCR engine (text detector) is active. */
+    val translateDetectorId: Preference<String> =
+        preferenceStore.getString("pref_translate_detector_id", "mlkit")
+
+    /** Persists which text recognizer (reads detected crops) is active. */
+    val translateRecognizerId: Preference<String> =
+        preferenceStore.getString("pref_translate_recognizer_id", "mlkit")
+
+    /** Keep CJK honorifics (san/kun/sunbae/…) as romanized forms in translations. */
+    val translateKeepHonorifics: Preference<Boolean> =
+        preferenceStore.getBoolean("pref_translate_keep_honorifics", true)
+
+    /**
+     * Per-series OCR source language ("ja"/"ko"/"zh", or
+     * [eu.kanade.tachiyomi.core.translate.TranslationEngine.SOURCE_AUTO]).
+     * Lets the reader pin a language when CJK auto-detection guesses wrong.
+     */
+    fun translateSourceLang(mangaId: Long): Preference<String> =
+        preferenceStore.getString(
+            "pref_translate_source_lang_$mangaId",
+            eu.kanade.tachiyomi.core.translate.TranslationEngine.SOURCE_AUTO,
+        )
 
     val defaultReadingMode: Preference<Int> = preferenceStore.getInt(
         "pref_default_reading_mode_key",

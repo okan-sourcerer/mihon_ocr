@@ -2,13 +2,22 @@ package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.graphics.PointF
 import android.view.LayoutInflater
+import android.view.ViewGroup
 import androidx.core.view.isVisible
+import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import eu.kanade.presentation.util.formattedMessage
+import eu.kanade.tachiyomi.core.translate.TranslationEngine
+import eu.kanade.tachiyomi.core.translate.TranslationModelNotReadyException
 import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.overlay.TranslationOverlayView
+import eu.kanade.tachiyomi.ui.reader.overlay.tlog
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
@@ -62,8 +71,108 @@ class PagerPageHolder(
      */
     private var loadJob: Job? = null
 
+    private var translationOverlay: TranslationOverlayView? = null
+    private var translationJob: Job? = null
+
+    /**
+     * Set after a successful `updateBlocks` call. Used to deduplicate
+     * auto-triggers — both `onPageSelected` and `onImageLoaded` will fire
+     * for the same page, and ML Kit's repeated runs return inconsistent
+     * results. Manual refresh (clears this) is the only way to re-run.
+     */
+    private var translatedFor: ReaderPage? = null
+
     init {
         loadJob = scope.launch { loadPageAndProcessStatus() }
+    }
+
+    /**
+     * Decodes the current page bitmap, runs OCR + translation, and posts the
+     * results to the [TranslationOverlayView] drawn above the image.
+     *
+     * Re-decodes from [page]'s stream rather than reading pixels out of the
+     * [SubsamplingScaleImageView] because SSIV uses tiled decoding — the full
+     * bitmap is not guaranteed to be in memory.
+     *
+     * @param force when true, runs OCR even if this page already has a
+     * successful translation posted. Use for manual refresh or first-time
+     * toggle-on. Auto-triggers (onPageSelected, onImageLoaded) should pass
+     * false to avoid overwriting good results with inconsistent retries.
+     */
+    fun triggerTranslation(targetLang: String = "en", force: Boolean = false) {
+        if (!force && translatedFor === page) return
+        translationJob?.cancel()
+        val overlay = ensureOverlay()
+        overlay.showLoading()
+        val launchedFor = page
+        translationJob = scope.launch {
+            try {
+                val streamFn = page.stream ?: return@launch
+                val ssiv = getSubsamplingView() ?: return@launch
+
+                // Decode off the main thread to avoid freezing the UI.
+                val bitmap = withIOContext {
+                    runCatching { streamFn().use { BitmapFactory.decodeStream(it) } }.getOrNull()
+                } ?: return@launch
+
+                val blocks = try {
+                    TranslationEngine.recognizeAndTranslate(
+                        bitmap,
+                        targetLang,
+                        viewer.activity.viewModel.translateSourceLang(),
+                    )
+                } catch (e: TranslationModelNotReadyException) {
+                    viewer.activity.viewModel.notifyTranslateModelMissing(e.sourceLang)
+                    return@launch
+                } catch (t: Throwable) {
+                    emptyList()
+                }
+
+                if (blocks.isEmpty()) return@launch
+
+                val matrix = ssiv.computeSourceToViewMatrix() ?: run {
+                    tlog("TranslateOverlay") {
+                        "post-OCR matrix is null — SSIV not ready (isReady=${ssiv.isReady}); " +
+                            "${blocks.size} blocks discarded"
+                    }
+                    return@launch
+                }
+                overlay.updateBlocks(blocks, bitmap, matrix)
+                translatedFor = launchedFor
+            } finally {
+                overlay.hideLoading()
+            }
+        }
+    }
+
+    fun clearTranslation() {
+        translationJob?.cancel()
+        translationJob = null
+        translatedFor = null
+        translationOverlay?.clear()
+    }
+
+    private fun ensureOverlay(): TranslationOverlayView {
+        return translationOverlay ?: TranslationOverlayView(context).also {
+            translationOverlay = it
+            addView(
+                it,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+    }
+
+    private fun SubsamplingScaleImageView.computeSourceToViewMatrix(): Matrix? {
+        if (!isReady) return null
+        val origin = sourceToViewCoord(PointF(0f, 0f)) ?: return null
+        val far = sourceToViewCoord(PointF(sWidth.toFloat(), sHeight.toFloat())) ?: return null
+        val sx = (far.x - origin.x) / sWidth
+        val sy = (far.y - origin.y) / sHeight
+        return Matrix().apply {
+            postScale(sx, sy)
+            postTranslate(origin.x, origin.y)
+        }
     }
 
     /**
@@ -74,6 +183,9 @@ class PagerPageHolder(
         super.onDetachedFromWindow()
         loadJob?.cancel()
         loadJob = null
+        translationJob?.cancel()
+        translationJob = null
+        translationOverlay?.clear()
     }
 
     private fun initProgressIndicator() {
@@ -253,6 +365,12 @@ class PagerPageHolder(
     override fun onImageLoaded() {
         super.onImageLoaded()
         progressIndicator?.hide()
+        // If translate is on and we either never triggered (page wasn't ready
+        // when the user arrived) or our previous trigger no-op'd on null
+        // stream, fire it now that the bitmap is genuinely available.
+        if (viewer.activity.viewModel.translateEnabled.value) {
+            triggerTranslation()
+        }
     }
 
     /**
@@ -269,6 +387,13 @@ class PagerPageHolder(
     override fun onScaleChanged(newScale: Float) {
         super.onScaleChanged(newScale)
         viewer.activity.hideMenu()
+        // Keep the translation overlay aligned while zooming. Unlike webtoon
+        // (where the whole list scales uniformly), the pager zooms the page's own
+        // SSIV, so its source→view matrix changes — re-map the overlay to it.
+        // setMatrix only re-maps existing items, so this is a no-op pre-OCR.
+        val overlay = translationOverlay ?: return
+        val matrix = getSubsamplingView()?.computeSourceToViewMatrix() ?: return
+        overlay.setMatrix(matrix)
     }
 
     private fun showErrorLayout(error: Throwable?): ReaderErrorBinding {

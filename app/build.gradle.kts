@@ -3,6 +3,7 @@ import mihon.gradle.getBuildTime
 import mihon.gradle.getLatestCommitCount
 import mihon.gradle.getLatestCommitSha
 import mihon.gradle.tasks.ReplaceShortcutsPlaceholderTask
+import java.util.Properties
 
 plugins {
     alias(mihonx.plugins.android.application)
@@ -20,11 +21,25 @@ if (Config.includeTelemetry) {
     }
 }
 
+// Release signing credentials, from a local `keystore.properties` (gitignored)
+// or, in CI, from environment variables. Release/foss are signed only when a
+// keystore is actually present, so a checkout without the key still builds
+// (the APK is just left unsigned). See README/CONTRIBUTING for setup.
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+fun signingProp(key: String, env: String): String? =
+    keystoreProperties.getProperty(key) ?: System.getenv(env)
+
+val releaseStorePath = signingProp("storeFile", "KEYSTORE_FILE")
+val hasReleaseSigning = releaseStorePath != null && file(releaseStorePath).exists()
+
 android {
     namespace = "eu.kanade.tachiyomi"
 
     defaultConfig {
-        applicationId = "app.mihon"
+        applicationId = "app.mihon.ocr"
 
         versionCode = 22
         versionName = "0.19.9"
@@ -36,6 +51,17 @@ android {
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = signingProp("storePassword", "KEYSTORE_PASSWORD")
+                keyAlias = signingProp("keyAlias", "KEY_ALIAS")
+                keyPassword = signingProp("keyPassword", "KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -51,6 +77,10 @@ android {
             proguardFiles("proguard-android-optimize.txt", "proguard-rules.pro")
 
             buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLatestCommitTime = true)}\"")
+
+            // Sign with the release key when one is available (foss inherits this
+            // via initWith below). Without a keystore the APK is left unsigned.
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
 
         val commonMatchingFallbacks = listOf(release.name)
@@ -172,6 +202,7 @@ dependencies {
     implementation(projects.core.archive)
     implementation(projects.core.common)
     implementation(projects.coreMetadata)
+    implementation(projects.coreTranslate)
     implementation(projects.sourceApi)
     implementation(projects.sourceLocal)
     implementation(projects.data)

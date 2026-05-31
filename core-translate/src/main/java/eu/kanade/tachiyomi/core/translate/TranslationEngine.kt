@@ -1,0 +1,533 @@
+package eu.kanade.tachiyomi.core.translate
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.util.Log
+import com.google.mlkit.nl.translate.TranslateLanguage
+import eu.kanade.tachiyomi.core.translate.ocr.CtdOcrEngine
+import eu.kanade.tachiyomi.core.translate.ocr.LineInfo
+import eu.kanade.tachiyomi.core.translate.ocr.MlKitOcrEngine
+import eu.kanade.tachiyomi.core.translate.ocr.OcrEngine
+import eu.kanade.tachiyomi.core.translate.ocr.OcrEngineInfo
+import eu.kanade.tachiyomi.core.translate.ocr.Orientation
+import eu.kanade.tachiyomi.core.translate.ocr.MlKitRecognizer
+import eu.kanade.tachiyomi.core.translate.ocr.PaddleRecognizer
+import eu.kanade.tachiyomi.core.translate.ocr.RecognizerInfo
+import eu.kanade.tachiyomi.core.translate.ocr.TextRecognizer
+import eu.kanade.tachiyomi.core.translate.provider.MlKitTranslationProvider
+import eu.kanade.tachiyomi.core.translate.provider.NllbTranslationProvider
+import eu.kanade.tachiyomi.core.translate.provider.OpusMtTranslationProvider
+import eu.kanade.tachiyomi.core.translate.provider.opus.OpusVariant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** Vertical placement of the rendered text within its [TranslatedBlock.boundingBox]. */
+enum class VerticalAlign { TOP, CENTER, BOTTOM }
+
+/**
+ * Thrown by [TranslationEngine.recognizeAndTranslate] when the active provider
+ * needs the [sourceLang]→target model downloaded first. The reader catches this
+ * to prompt the user to download it instead of silently leaving text untranslated.
+ */
+class TranslationModelNotReadyException(val sourceLang: String) : Exception()
+
+data class TranslatedBlock(
+    val originalText: String,
+    val translatedText: String,
+    /**
+     * Where the translated text should be rendered. For vertical-source
+     * clusters this is the *transposed* union rect so English fits naturally
+     * horizontally. Always in source-bitmap coordinates.
+     */
+    val boundingBox: Rect,
+    /**
+     * Per-line (or per-sub-block) source-coordinate rectangles that should be
+     * masked over the original ink. Distinct from [boundingBox] because:
+     *  - These are NOT transposed for vertical-source clusters — they mask
+     *    the original character positions, not the rendering area.
+     *  - Each rect is tight around one line's ink, so the gaps between lines
+     *    stay as the bubble's real pixels instead of being repainted.
+     * Renderers should fill each rect separately with a per-rect sampled
+     * background color.
+     */
+    val maskRects: List<Rect>,
+    val angle: Float,
+    /** Detected source language ("ja"/"ko"/"zh"); used for cross-page re-translation. */
+    val sourceLang: String,
+    /** True if the source cluster read vertically (used by cross-page stitching). */
+    val isVertical: Boolean,
+    /**
+     * Where to place the text within [boundingBox]. Normally [VerticalAlign.CENTER];
+     * cross-page stitching sets BOTTOM on the upper fragment and TOP on the lower
+     * one so the split sentence meets at the page seam.
+     */
+    val verticalAlign: VerticalAlign = VerticalAlign.CENTER,
+)
+
+/**
+ * Owns OCR (ML Kit text recognizers for JP/KO/ZH), line clustering, and
+ * orchestrates the translation pipeline. The actual text-to-text translation
+ * step is delegated to a [TranslationProvider] selected via [activeProvider],
+ * so we can swap ML Kit out for OPUS-MT, NLLB, etc. without touching the
+ * pipeline.
+ */
+object TranslationEngine {
+
+    // ─── OCR engine (text detection + recognition) ──────────────────────────
+    private val ocrEngines: List<OcrEngine> = listOf(MlKitOcrEngine(), CtdOcrEngine())
+    private val activeOcrEngine = MutableStateFlow(ocrEngines.first())
+
+    /** Selectable OCR engines for the detector picker UI. */
+    val availableOcrEngines: List<OcrEngineInfo> =
+        ocrEngines.map { OcrEngineInfo(it.id, it.displayName, it.hasModel) }
+
+    fun setActiveOcr(id: String) {
+        val match = ocrEngines.firstOrNull { it.id == id } ?: return
+        if (match.id != activeOcrEngine.value.id) {
+            tlog(TAG) { "active OCR → ${match.id}" }
+            activeOcrEngine.value = match
+        }
+    }
+
+    // ─── Text recognizer (reads detected crops; composed by split OCR engines) ──
+    private val recognizers: List<TextRecognizer> = listOf(MlKitRecognizer(), PaddleRecognizer())
+    private val activeRecognizer = MutableStateFlow(recognizers.first())
+
+    /** Selectable recognizers for the recognizer picker UI. */
+    val availableRecognizers: List<RecognizerInfo> =
+        recognizers.map { RecognizerInfo(it.id, it.displayName, it.supportedLangs.isNotEmpty()) }
+
+    fun setActiveRecognizer(id: String) {
+        val match = recognizers.firstOrNull { it.id == id } ?: return
+        if (match.id != activeRecognizer.value.id) {
+            tlog(TAG) { "active recognizer → ${match.id}" }
+            activeRecognizer.value = match
+        }
+        ocrEngines.forEach { it.setRecognizer(match) }
+    }
+
+    /** Source languages recognizer [id] offers downloadable models for. */
+    fun recognizerSupportedLangs(id: String): List<String> =
+        recognizers.firstOrNull { it.id == id }?.supportedLangs ?: emptyList()
+
+    /** Emitted when the selected recognizer's model is missing and a page fell back to ML Kit. */
+    data class RecognizerFallback(val recognizerId: String, val lang: String)
+
+    private val _recognizerFallbacks = MutableSharedFlow<RecognizerFallback>(extraBufferCapacity = 8)
+    val recognizerFallbacks: SharedFlow<RecognizerFallback> = _recognizerFallbacks.asSharedFlow()
+
+    /** Reported by a composing engine when it had to fall back (see [CtdOcrEngine]). */
+    internal fun reportRecognizerFallback(recognizerId: String, lang: String) {
+        _recognizerFallbacks.tryEmit(RecognizerFallback(recognizerId, lang))
+    }
+
+    /** Observable model state for recognizer [id] + [lang] (management UI). */
+    fun recognizerModelState(id: String, lang: String): StateFlow<ModelState> =
+        (recognizers.firstOrNull { it.id == id } ?: recognizers.first()).stateFor(lang)
+
+    suspend fun ensureRecognizerModel(id: String, lang: String) {
+        recognizers.firstOrNull { it.id == id }?.ensureModel(lang)
+    }
+
+    suspend fun deleteRecognizerModel(id: String, lang: String) {
+        recognizers.firstOrNull { it.id == id }?.deleteModel(lang)
+    }
+
+    suspend fun refreshRecognizerState(id: String) {
+        recognizers.firstOrNull { it.id == id }?.refreshInstalledState()
+    }
+
+    /** Bind OCR engines + recognizers to an app context (call at startup). */
+    fun bindOcr(context: Context) {
+        recognizers.forEach { it.bind(context) }
+        ocrEngines.forEach {
+            it.bind(context)
+            it.setRecognizer(activeRecognizer.value)
+        }
+    }
+
+    /** Observable model state for the OCR engine [id] (for the detector UI). */
+    fun ocrModelState(id: String): StateFlow<ModelState> =
+        (ocrEngines.firstOrNull { it.id == id } ?: ocrEngines.first()).stateFlow()
+
+    suspend fun ensureOcrModel(id: String) {
+        ocrEngines.firstOrNull { it.id == id }?.ensureModel()
+    }
+
+    suspend fun deleteOcrModel(id: String) {
+        ocrEngines.firstOrNull { it.id == id }?.deleteModel()
+    }
+
+    /** True if the active OCR engine still needs its model downloaded. */
+    fun ocrNeedsDownload(id: String): Boolean =
+        (ocrEngines.firstOrNull { it.id == id })?.let {
+            it.stateFlow().value !is ModelState.Ready
+        } ?: false
+
+    val availableProviders: List<TranslationProvider> = listOf(
+        MlKitTranslationProvider(),
+        OpusMtTranslationProvider(OpusVariant.FP32),
+        OpusMtTranslationProvider(OpusVariant.QUANTIZED),
+        NllbTranslationProvider(),
+    )
+
+    private val _activeProvider = MutableStateFlow(availableProviders.first())
+    val activeProvider: StateFlow<TranslationProvider> = _activeProvider.asStateFlow()
+
+    fun setActiveProvider(id: String) {
+        val match = availableProviders.firstOrNull { it.id == id } ?: return
+        if (match.id != _activeProvider.value.id) {
+            tlog(TAG) { "active provider → ${match.id}" }
+            _activeProvider.value = match
+        }
+    }
+
+    // ─── Honorific preservation ─────────────────────────────────────────────
+    @Volatile
+    private var keepHonorifics: Boolean = true
+
+    /** Toggle romanized honorific preservation (san/kun/sunbae/…). Set at reader open. */
+    fun setKeepHonorifics(enabled: Boolean) {
+        keepHonorifics = enabled
+    }
+
+    /**
+     * Translate via [provider], optionally protecting CJK honorifics so they
+     * survive as romanized forms instead of being dropped/mistranslated.
+     */
+    private suspend fun translateProtected(
+        provider: TranslationProvider,
+        text: String,
+        source: String,
+        target: String,
+    ): String {
+        if (!keepHonorifics) return provider.translate(text, source, target)
+        val protectedText = Honorifics.protect(text, source)
+        if (protectedText.restore.isEmpty()) return provider.translate(text, source, target)
+        val out = provider.translate(protectedText.text, source, target)
+        return Honorifics.restore(out, protectedText.restore)
+    }
+
+    /**
+     * Translate a raw string with the active provider. Used by cross-page
+     * bubble stitching to re-translate a merged source string.
+     */
+    suspend fun translateText(text: String, sourceLang: String, targetLang: String): String =
+        translateProtected(_activeProvider.value, text, sourceLang, targetLang)
+
+    /** Total on-disk bytes used by all downloaded translation + OCR models. */
+    suspend fun totalStorageBytes(): Long =
+        availableProviders.sumOf { runCatching { it.storageBytes() }.getOrDefault(0L) } +
+            ocrEngines.sumOf { runCatching { it.storageBytes() }.getOrDefault(0L) } +
+            recognizers.sumOf { runCatching { it.storageBytes() }.getOrDefault(0L) }
+
+    /** Delete every downloaded model across all providers, OCR engines, recognizers. */
+    suspend fun clearAllModels() {
+        availableProviders.forEach { runCatching { it.clearAll() } }
+        ocrEngines.forEach { runCatching { it.deleteModel() } }
+        recognizers.forEach { runCatching { it.clearAll() } }
+    }
+
+    /**
+     * True if the active provider needs the user to download the model for
+     * [sourceLang]→[targetLang] before it can translate. Always false for
+     * providers that download on demand (ML Kit).
+     */
+    fun needsDownload(sourceLang: String, targetLang: String): Boolean {
+        val provider = _activeProvider.value
+        return !provider.autoDownloads &&
+            provider.stateFor(sourceLang, targetLang).value !is ModelState.Ready
+    }
+
+    /**
+     * @param sourceLang force a specific source language ("ja"/"ko"/"zh"),
+     * skipping auto-detection. [SOURCE_AUTO] (or null) runs all recognizers and
+     * picks by script — see [pickBestRecognition]. A per-series override lets the
+     * user pin the language when CJK auto-detection guesses wrong.
+     */
+    suspend fun recognizeAndTranslate(
+        bitmap: Bitmap,
+        targetLang: String,
+        sourceLang: String? = null,
+    ): List<TranslatedBlock> = withContext(Dispatchers.Default) {
+        val provider = _activeProvider.value
+        val ocr = activeOcrEngine.value
+        tlog(TAG) {
+            "─── translate request: ${bitmap.width}x${bitmap.height} → $targetLang " +
+                "(ocr=${ocr.id}, provider=${provider.id}, src=${sourceLang ?: SOURCE_AUTO}) ───"
+        }
+        val result = ocr.recognize(bitmap, sourceLang) ?: run {
+            tlog(TAG) { "no recognition result" }
+            return@withContext emptyList()
+        }
+        val sourceLang = result.sourceLang
+        val lines = result.lines
+        tlog(TAG) { "detected source=$sourceLang, lines=${lines.size}" }
+
+        // For providers that don't auto-download (OPUS), bail loudly when the
+        // model for the (now-known) source language isn't installed — the
+        // caller surfaces a message instead of silently rendering the original.
+        if (needsDownload(sourceLang, targetLang)) {
+            tlog(TAG) { "model not installed for $sourceLang→$targetLang" }
+            throw TranslationModelNotReadyException(sourceLang)
+        }
+
+        lines.forEachIndexed { i, line ->
+            tlog(TAG) {
+                "  line[$i] orient=${line.orientation} angle=${"%.1f".format(line.angle)} " +
+                    "bbox=${line.box.width()}x${line.box.height()}@(${line.box.left},${line.box.top}) " +
+                    "text=「${line.text}」"
+            }
+        }
+
+        val clusters = clusterLines(lines)
+        tlog(TAG) { "clustered ${lines.size} lines → ${clusters.size} clusters" }
+
+        coroutineScope {
+            clusters.mapIndexed { ci, cluster ->
+                async {
+                    val orientation = cluster.orientation
+                    val sorted = cluster.lines.sortedInReadingOrder(orientation)
+                    val original = sorted.joinToString(separator = " ") { it.text }
+                    val translated = runCatching { translateProtected(provider, original, sourceLang, targetLang) }
+                        .onFailure { Log.w(TAG, "  cluster[$ci] translate failed: ${it.message}") }
+                        .getOrDefault(original)
+                    tlog(TAG) {
+                        "  cluster[$ci] orient=$orientation linesInCluster=${sorted.size}\n" +
+                            "    original:   「$original」\n" +
+                            "    translated: 「$translated」"
+                    }
+                    val rawBox = sorted.unionBox()
+                    val (renderBox, renderAngle) = if (orientation == Orientation.VERTICAL) {
+                        boundedTransposeRect(rawBox, bitmap.width, bitmap.height) to 0f
+                    } else {
+                        rawBox to sorted.medianAngle()
+                    }
+                    // Per-line masks — tight around the actual ink, slightly
+                    // inflated to cover anti-aliased character edges.
+                    val masks = sorted.map { line ->
+                        val inflate = (line.box.height() * MASK_INFLATE_RATIO)
+                            .toInt()
+                            .coerceAtLeast(MASK_INFLATE_MIN_PX)
+                        Rect(line.box).apply { inset(-inflate, -inflate) }
+                    }
+                    TranslatedBlock(
+                        originalText = original,
+                        translatedText = translated,
+                        boundingBox = renderBox,
+                        maskRects = masks,
+                        angle = renderAngle,
+                        sourceLang = sourceLang,
+                        isVertical = orientation == Orientation.VERTICAL,
+                    )
+                }
+            }.map { it.await() }
+        }
+    }
+
+    /**
+     * Pre-download translation models for all supported source languages
+     * (JP/KO/ZH → [targetLang]) on the active provider. Safe to skip — the
+     * provider also lazy-downloads inside [TranslationProvider.translate].
+     */
+    suspend fun prepare(targetLang: String) {
+        val provider = _activeProvider.value
+        val sources = listOf(
+            TranslateLanguage.JAPANESE,
+            TranslateLanguage.KOREAN,
+            TranslateLanguage.CHINESE,
+        )
+        coroutineScope {
+            sources.map { src ->
+                async { runCatching { provider.ensureModel(src, targetLang) } }
+            }.forEach { it.await() }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Line clustering — re-group ML Kit's geometric blocks into semantic
+    // bubbles using line-height-based proximity rules. See the chat history /
+    // ADR 0001 for rationale.
+    // ------------------------------------------------------------------------
+
+    private data class Cluster(
+        val lines: List<LineInfo>,
+        val orientation: Orientation,
+    )
+
+    private fun clusterLines(lines: List<LineInfo>): List<Cluster> {
+        if (lines.isEmpty()) return emptyList()
+
+        val parent = IntArray(lines.size) { it }
+
+        fun find(x: Int): Int {
+            var root = x
+            while (parent[root] != root) root = parent[root]
+            var cur = x
+            while (parent[cur] != cur) {
+                val next = parent[cur]
+                parent[cur] = root
+                cur = next
+            }
+            return root
+        }
+
+        fun union(a: Int, b: Int) {
+            val ra = find(a)
+            val rb = find(b)
+            if (ra != rb) parent[ra] = rb
+        }
+
+        for (i in lines.indices) {
+            for (j in i + 1 until lines.size) {
+                if (shouldMerge(lines[i], lines[j])) union(i, j)
+            }
+        }
+
+        return lines
+            .withIndex()
+            .groupBy { (idx, _) -> find(idx) }
+            .values
+            .map { entries ->
+                val members = entries.map { it.value }
+                Cluster(
+                    lines = members,
+                    orientation = members.dominantOrientation(),
+                )
+            }
+    }
+
+    private fun shouldMerge(a: LineInfo, b: LineInfo): Boolean {
+        if (a.orientation != b.orientation) return false
+
+        return when (a.orientation) {
+            Orientation.HORIZONTAL -> {
+                val perpGap = verticalGap(a.box, b.box)
+                val parallelOverlap = horizontalOverlap(a.box, b.box)
+                val smallerHeight = min(a.box.height(), b.box.height())
+                val narrowerWidth = min(a.box.width(), b.box.width())
+                if (smallerHeight == 0 || narrowerWidth == 0) return false
+
+                perpGap <= MERGE_GAP_RATIO * smallerHeight &&
+                    perpGap <= MAX_GAP_RATIO * smallerHeight &&
+                    parallelOverlap >= OVERLAP_RATIO * narrowerWidth
+            }
+            Orientation.VERTICAL -> {
+                val perpGap = horizontalGap(a.box, b.box)
+                val parallelOverlap = verticalOverlap(a.box, b.box)
+                val smallerColumnWidth = min(a.box.width(), b.box.width())
+                val narrowerHeight = min(a.box.height(), b.box.height())
+                if (smallerColumnWidth == 0 || narrowerHeight == 0) return false
+
+                perpGap <= MERGE_GAP_RATIO * smallerColumnWidth &&
+                    perpGap <= MAX_GAP_RATIO * smallerColumnWidth &&
+                    parallelOverlap >= OVERLAP_RATIO * narrowerHeight
+            }
+        }
+    }
+
+    private fun verticalGap(a: Rect, b: Rect): Int =
+        max(0, max(a.top, b.top) - min(a.bottom, b.bottom))
+
+    private fun horizontalGap(a: Rect, b: Rect): Int =
+        max(0, max(a.left, b.left) - min(a.right, b.right))
+
+    private fun horizontalOverlap(a: Rect, b: Rect): Int =
+        max(0, min(a.right, b.right) - max(a.left, b.left))
+
+    private fun verticalOverlap(a: Rect, b: Rect): Int =
+        max(0, min(a.bottom, b.bottom) - max(a.top, b.top))
+
+    private fun List<LineInfo>.dominantOrientation(): Orientation {
+        val horizontals = count { it.orientation == Orientation.HORIZONTAL }
+        return if (horizontals * 2 >= size) Orientation.HORIZONTAL else Orientation.VERTICAL
+    }
+
+    private fun List<LineInfo>.sortedInReadingOrder(orientation: Orientation): List<LineInfo> =
+        when (orientation) {
+            Orientation.HORIZONTAL -> sortedWith(compareBy({ it.box.top }, { it.box.left }))
+            Orientation.VERTICAL -> sortedWith(compareByDescending<LineInfo> { it.box.left }.thenBy { it.box.top })
+        }
+
+    private fun List<LineInfo>.unionBox(): Rect {
+        val first = first().box
+        var l = first.left
+        var t = first.top
+        var r = first.right
+        var b = first.bottom
+        for (i in 1 until size) {
+            val box = this[i].box
+            l = min(l, box.left)
+            t = min(t, box.top)
+            r = max(r, box.right)
+            b = max(b, box.bottom)
+        }
+        return Rect(l, t, r, b)
+    }
+
+    private fun List<LineInfo>.medianAngle(): Float {
+        val sorted = map { it.angle }.sorted()
+        return sorted[sorted.size / 2]
+    }
+
+    /**
+     * Reshape a vertical cluster's (tall, narrow) union rect toward landscape so
+     * the horizontal English translation has room to render — but only up to
+     * [MAX_VERTICAL_WIDEN]× the bubble's own width, with area preserved, and the
+     * result shifted/clamped to stay on the page.
+     *
+     * The old approach was a full transpose (swap width↔height), which for a
+     * tall single-column Japanese bubble produced a box several times wider than
+     * the bubble, spilling past it and off-screen. Capping the widen factor (and
+     * never *shrinking* a wide multi-column bubble — k is clamped ≥ 1) keeps the
+     * text inside a sane area while still giving narrow columns breathing room.
+     */
+    private fun boundedTransposeRect(r: Rect, imgW: Int, imgH: Int): Rect {
+        val w = r.width().coerceAtLeast(1)
+        val h = r.height().coerceAtLeast(1)
+        val k = (h.toFloat() / w).coerceIn(1f, MAX_VERTICAL_WIDEN)
+        val newW = (w * k).roundToInt().coerceAtMost(imgW)
+        val newH = (h / k).roundToInt().coerceAtMost(imgH)
+        var left = r.centerX() - newW / 2
+        var top = r.centerY() - newH / 2
+        // Shift back inside the page when the centered box spills past an edge.
+        if (left < 0) left = 0
+        if (top < 0) top = 0
+        if (left + newW > imgW) left = imgW - newW
+        if (top + newH > imgH) top = imgH - newH
+        return Rect(left, top, left + newW, top + newH)
+    }
+
+    private const val TAG = "TranslationEngine"
+    private const val MASK_INFLATE_RATIO = 0.12f
+    private const val MASK_INFLATE_MIN_PX = 2
+    // Max landscape-widen for a vertical bubble's render box (× its own width).
+    // Higher = roomier English but more spill past a narrow bubble; lower =
+    // text stays tighter to the bubble. 3× balances readability vs overflow.
+    private const val MAX_VERTICAL_WIDEN = 3f
+    private const val MERGE_GAP_RATIO = 1.2f
+    private const val MAX_GAP_RATIO = 3f
+    private const val OVERLAP_RATIO = 0.4f
+
+    /** Sentinel for "auto-detect source language". */
+    const val SOURCE_AUTO = "auto"
+
+    /** Source languages the OCR/translate pipeline supports, for the picker UI. */
+    val SUPPORTED_SOURCE_LANGS = listOf(
+        TranslateLanguage.JAPANESE,
+        TranslateLanguage.KOREAN,
+        TranslateLanguage.CHINESE,
+    )
+}

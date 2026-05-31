@@ -58,6 +58,7 @@ import eu.kanade.presentation.reader.ReadingModeSelectDialog
 import eu.kanade.presentation.reader.appbars.ReaderAppBars
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.core.translate.TranslationEngine
 import eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
@@ -71,11 +72,15 @@ import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Success
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
+import eu.kanade.tachiyomi.ui.reader.overlay.TranslationDownloadDialog
+import eu.kanade.tachiyomi.ui.reader.overlay.TranslationLanguageDialog
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
+import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerViewer
+import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.isNightMode
 import eu.kanade.tachiyomi.util.system.openInBrowser
@@ -164,6 +169,12 @@ class ReaderActivity : BaseActivity() {
 
         super.onCreate(savedInstanceState)
 
+        // Restore the user's translate-provider and OCR-detector choices.
+        TranslationEngine.setActiveProvider(readerPreferences.translateProviderId.get())
+        TranslationEngine.setActiveOcr(readerPreferences.translateDetectorId.get())
+        TranslationEngine.setActiveRecognizer(readerPreferences.translateRecognizerId.get())
+        TranslationEngine.setKeepHonorifics(readerPreferences.translateKeepHonorifics.get())
+
         binding = ReaderActivityBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.setComposeOverlay()
@@ -229,6 +240,15 @@ class ReaderActivity : BaseActivity() {
                     is ReaderViewModel.Event.SetOrientation -> {
                         setOrientation(event.orientation)
                     }
+                    is ReaderViewModel.Event.TranslateModelMissing -> {
+                        toast(stringResource(MR.strings.translate_model_missing, translateLangName(event.sourceLang)))
+                    }
+                    is ReaderViewModel.Event.RecognizerModelMissing -> {
+                        val name = TranslationEngine.availableRecognizers
+                            .firstOrNull { it.id == event.recognizerId }?.displayName
+                            ?: event.recognizerId
+                        toast(stringResource(MR.strings.translate_recognizer_missing, name))
+                    }
                     is ReaderViewModel.Event.SavedImage -> {
                         onSaveImageResult(event.result)
                     }
@@ -272,6 +292,44 @@ class ReaderActivity : BaseActivity() {
 
             AppBars(state = state)
         }
+
+        val translateConsentVisible by viewModel.translateConsentRequested.collectAsState()
+        TranslationDownloadDialog(
+            visible = translateConsentVisible,
+            onConfirmed = {
+                readerPreferences.translateModelsConsented.set(true)
+                viewModel.requestTranslateConsent(false)
+                viewModel.setTranslateEnabled(true)
+                applyTranslateState(true)
+            },
+            onDismissed = {
+                viewModel.requestTranslateConsent(false)
+                // translate stays off — onToggleTranslate was a no-op
+            },
+        )
+
+        val translateLanguagePickerVisible by viewModel.translateLanguagePickerOpen.collectAsState()
+        TranslationLanguageDialog(
+            visible = translateLanguagePickerVisible,
+            current = viewModel.translateSourceLang(),
+            onSelected = { lang ->
+                viewModel.setTranslateSourceLang(lang)
+                viewModel.setTranslateLanguagePickerOpen(false)
+                if (lang != TranslationEngine.SOURCE_AUTO && TranslationEngine.needsDownload(lang, "en")) {
+                    // Chosen language's model isn't installed — send the user
+                    // straight to the management screen to download it.
+                    startActivity(
+                        Intent(this@ReaderActivity, MainActivity::class.java)
+                            .setAction(MainActivity.INTENT_OPEN_TRANSLATE_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    )
+                } else if (viewModel.translateEnabled.value) {
+                    // Re-run translation for the series with the new source language.
+                    onRefreshTranslate()
+                }
+            },
+            onDismissed = { viewModel.setTranslateLanguagePickerOpen(false) },
+        )
 
         val onDismissRequest = viewModel::closeDialog
         when (state.dialog) {
@@ -458,6 +516,8 @@ class ReaderActivity : BaseActivity() {
         val isPagerType = ReadingMode.isPagerType(viewModel.getMangaReadingMode())
         val cropEnabled = if (isPagerType) cropBorderPaged else cropBorderWebtoon
 
+        val translateEnabled by viewModel.translateEnabled.collectAsState()
+
         ReaderAppBars(
             visible = state.menuVisible,
 
@@ -498,8 +558,79 @@ class ReaderActivity : BaseActivity() {
                 menuToggleToast = toast(if (enabled) MR.strings.on else MR.strings.off)
             },
             onClickSettings = viewModel::openSettingsDialog,
+
+            translateEnabled = translateEnabled,
+            onToggleTranslate = ::onToggleTranslate,
+            onRefreshTranslate = ::onRefreshTranslate,
+            onPickTranslateModel = {
+                // Shortcut to the full management screen in Settings → Translation.
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .setAction(MainActivity.INTENT_OPEN_TRANSLATE_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                )
+            },
+            onPickTranslateLanguage = { viewModel.setTranslateLanguagePickerOpen(true) },
         )
     }
+
+    private fun onToggleTranslate() {
+        // If translate is being turned ON, decide whether to show the
+        // model-download dialog first. Two distinct cases drive this:
+        //   - ML Kit: we can't reliably check disk state, so use the one-time
+        //     consent flag as a proxy for "has the user gone through this".
+        //   - OPUS / NLLB / others: ask provider.stateFor — they know whether
+        //     their models are on disk.
+        val turningOn = !viewModel.translateEnabled.value
+        if (turningOn && needsModelDownloadDialog()) {
+            viewModel.requestTranslateConsent(true)
+            return
+        }
+        val nowEnabled = viewModel.toggleTranslate()
+        applyTranslateState(nowEnabled)
+    }
+
+    private fun needsModelDownloadDialog(): Boolean {
+        val provider = TranslationEngine.activeProvider.value
+        return when (provider.id) {
+            "mlkit" -> !readerPreferences.translateModelsConsented.get()
+            else -> listOf("ja", "ko", "zh").any { src ->
+                provider.stateFor(src, "en").value !is eu.kanade.tachiyomi.core.translate.ModelState.Ready
+            }
+        }
+    }
+
+    private fun applyTranslateState(nowEnabled: Boolean) {
+        when (val viewer = viewModel.state.value.viewer) {
+            is PagerViewer -> {
+                val holder = viewer.getCurrentPagerPageHolder()
+                if (nowEnabled) holder?.triggerTranslation() else holder?.clearTranslation()
+            }
+            is WebtoonViewer -> {
+                viewer.getBoundPageHolders().forEach {
+                    if (nowEnabled) it.triggerTranslation() else it.clearTranslation()
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun onRefreshTranslate() {
+        when (val viewer = viewModel.state.value.viewer) {
+            is PagerViewer -> viewer.getCurrentPagerPageHolder()?.triggerTranslation(force = true)
+            is WebtoonViewer -> viewer.getBoundPageHolders().forEach { it.triggerTranslation(force = true) }
+            else -> Unit
+        }
+    }
+
+    private fun translateLangName(lang: String): String = stringResource(
+        when (lang) {
+            "ja" -> MR.strings.translate_lang_japanese
+            "ko" -> MR.strings.translate_lang_korean
+            "zh" -> MR.strings.translate_lang_chinese
+            else -> MR.strings.translate_lang_auto
+        },
+    )
 
     /**
      * Sets the visibility of the menu according to [visible].
@@ -671,6 +802,9 @@ class ReaderActivity : BaseActivity() {
      */
     fun onPageSelected(page: ReaderPage) {
         viewModel.onPageSelected(page)
+        if (viewModel.translateEnabled.value) {
+            (viewModel.state.value.viewer as? PagerViewer)?.getCurrentPagerPageHolder()?.triggerTranslation()
+        }
     }
 
     /**

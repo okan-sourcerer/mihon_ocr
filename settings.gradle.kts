@@ -7,6 +7,9 @@ pluginManagement {
         maven(url = "https://www.jitpack.io")
     }
 }
+plugins {
+    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+}
 
 dependencyResolutionManagement {
     versionCatalogs {
@@ -27,6 +30,7 @@ enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 rootProject.name = "Mihon"
 include(":app")
 include(":core-metadata")
+include(":core-translate")
 include(":core:archive")
 include(":core:common")
 include(":data")

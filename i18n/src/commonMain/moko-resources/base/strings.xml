@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">Mihon</string>
+    <string name="app_name" translatable="false">Mihon OCR</string>
 
     <!-- Generic strings -->
     <string name="on">On</string>
@@ -585,6 +585,8 @@
     <string name="pref_storage_usage">Storage usage</string>
     <string name="available_disk_space_info">Available: %1$s / Total: %2$s</string>
     <string name="pref_clear_chapter_cache">Clear chapter cache</string>
+    <string name="pref_clear_translation_models">Clear translation models</string>
+    <string name="translation_models_deleted">Translation models deleted</string>
     <string name="used_cache">Used: %1$s</string>
     <string name="cache_deleted">Cache cleared, %1$d files deleted</string>
     <string name="cache_delete_error">Error occurred while clearing</string>
@@ -847,6 +849,39 @@
     <string name="transition_pages_error">Failed to load pages: %1$s</string>
     <string name="page_list_empty_error">No pages found</string>
     <string name="loader_not_implemented_error">Source not found</string>
+
+    <!-- Reader translation -->
+    <string name="translate_action_translate_page">Translate page</string>
+    <string name="translate_action_refresh">Refresh translation</string>
+    <string name="translate_action_pick_model">Translation model…</string>
+    <string name="translate_action_pick_language">Translation language…</string>
+    <string name="translate_language_dialog_title">Translation language</string>
+    <string name="translate_lang_auto">Auto (detect)</string>
+    <string name="translate_model_missing">%1$s translation model not installed — open Translation settings to download</string>
+    <string name="translate_model_dialog_title">Translation model</string>
+    <string name="translate_download_dialog_title">Download translation models?</string>
+    <string name="translate_download_dialog_body">Translation needs to download ~90 MB of on-device models (Japanese, Korean, Chinese → English). This is a one-time download. Continue?</string>
+    <string name="translate_action_download">Download</string>
+    <string name="translate_action_downloading">Downloading…</string>
+    <string name="translate_status_ready">Ready</string>
+    <string name="translate_status_failed">%1$s — failed</string>
+    <string name="translate_provider_hint_mlkit">On-device, ~30 MB/pair, fast, lower quality</string>
+    <string name="translate_provider_hint_opus">~400 MB/pair, better quality</string>
+    <string name="translate_provider_hint_opus_light">~150 MB/pair, smaller and faster, slight quality drop</string>
+    <string name="translate_provider_hint_nllb">Not implemented yet (~600 MB total, higher quality, slower)</string>
+    <string name="translate_lang_japanese">Japanese</string>
+    <string name="translate_lang_korean">Korean</string>
+    <string name="translate_lang_chinese">Chinese</string>
+    <string name="translate_settings_title">Translation</string>
+    <string name="translate_settings_summary">Manage on-device translation models</string>
+    <string name="translate_pref_active_model">Active model</string>
+    <string name="translate_pref_detector">Text detector</string>
+    <string name="translate_pref_recognizer">Text recognizer</string>
+    <string name="translate_recognizer_missing">%1$s model not installed — using ML Kit. Download it in Settings → Translation.</string>
+    <string name="translate_pref_keep_honorifics">Keep honorifics</string>
+    <string name="translate_pref_keep_honorifics_summary">Show honorifics like -san, -kun, sunbae, oppa as romanized text instead of translating them</string>
+    <string name="translate_status_not_installed">Not installed</string>
+    <string name="translate_provider_no_models">No downloadable models</string>
 
     <!-- Updates -->
     <string name="updating_library">Updating library</string>

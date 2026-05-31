@@ -68,6 +68,25 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
     private val adapter = WebtoonAdapter(this)
 
     /**
+     * Merges + re-translates speech bubbles split across a page boundary. Owned
+     * here so it outlives individual page holders. See
+     * [WebtoonTranslationCoordinator].
+     */
+    internal val stitchCoordinator = WebtoonTranslationCoordinator(this)
+
+    /** Current adapter items (pages + transitions), used to find adjacent pages. */
+    val adapterItems: List<Any> get() = adapter.items
+
+    /**
+     * All currently attached webtoon page holders (visible + just-recycled).
+     * Used by the translate menu to fire trigger/clear across all visible pages.
+     */
+    fun getBoundPageHolders(): List<WebtoonPageHolder> =
+        (0 until recycler.childCount).mapNotNull { i ->
+            recycler.getChildAt(i)?.let(recycler::getChildViewHolder) as? WebtoonPageHolder
+        }
+
+    /**
      * Currently active item. It can be a chapter page or a chapter transition.
      */
     private var currentPage: Any? = null
@@ -276,7 +295,23 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
                 is ReaderPage -> onPageSelected(item, allowPreload)
                 is ChapterTransition -> onTransitionSelected(item)
             }
+            // Re-trigger translation as new pages become current. Unlike the
+            // pager, webtoon's only other trigger is per-page image-decode,
+            // which never re-fires for pages already decoded before translate
+            // was toggled on. triggerTranslation() dedups completed pages and
+            // skips in-flight ones, so this is cheap to call on every page change.
+            maybeTranslateVisible()
         }
+    }
+
+    /**
+     * Fire translation on all currently-attached page holders that still need
+     * it. No-op when translate is off; per-holder dedup/in-flight guards make
+     * repeated calls cheap.
+     */
+    private fun maybeTranslateVisible() {
+        if (!activity.viewModel.translateEnabled.value) return
+        getBoundPageHolders().forEach { it.triggerTranslation() }
     }
 
     /**

@@ -1,0 +1,93 @@
+package eu.kanade.tachiyomi.core.translate
+
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Abstraction over the actual text-to-text translation step.
+ *
+ * Implementations may be online (e.g. ML Kit's on-device models that download
+ * on first use) or, eventually, larger offline models like OPUS-MT or NLLB
+ * loaded via ONNX Runtime. The provider owns its own model lifecycle,
+ * download progress, and per-language state.
+ *
+ * Language codes are BCP-47 style two-letter ISO 639-1 codes ("ja", "ko",
+ * "zh", "en"), matching `com.google.mlkit.nl.translate.TranslateLanguage`.
+ */
+interface TranslationProvider {
+    /** Stable identifier used for persistence and logging. */
+    val id: String
+
+    /** User-facing label shown in the model selection UI. */
+    val displayName: String
+
+    /**
+     * True if the provider downloads models on demand inside [translate] (ML
+     * Kit). False for providers whose (large) models the user must download
+     * explicitly first (OPUS) — the engine uses this to warn when a model is
+     * missing rather than silently failing.
+     */
+    val autoDownloads: Boolean get() = false
+
+    /**
+     * Source languages this provider offers downloadable models for (the
+     * target is assumed to be English). Drives the per-language rows in the
+     * model-management screen. Empty means the provider has nothing the user
+     * can download/manage (e.g. an unimplemented stub, or a single bundled
+     * multilingual model).
+     */
+    val supportedSources: List<String>
+
+    /**
+     * Observable state for a specific source→target pair. The UI binds to
+     * this to render download progress and "Ready" / "Not installed" states.
+     */
+    fun stateFor(source: String, target: String): StateFlow<ModelState>
+
+    /**
+     * Delete the downloaded model for [source]→[target] and reset its
+     * [stateFor] to [ModelState.NotInstalled]. No-op if nothing is installed
+     * or the pair isn't supported. Default no-op for providers without
+     * user-managed storage.
+     */
+    suspend fun deleteModel(source: String, target: String) {}
+
+    /**
+     * Re-synchronize each supported pair's [stateFor] with what is actually
+     * present on disk / downloaded. Called when the management UI opens so it
+     * reflects models installed in a previous session. Must not clobber a
+     * pair that is mid-download. Default no-op.
+     */
+    suspend fun refreshInstalledState(target: String) {}
+
+    /**
+     * Total bytes this provider's downloaded models occupy on disk, or 0 when
+     * unknown (e.g. ML Kit, whose storage is managed opaquely). Used for the
+     * "Clear translation models" storage readout. Default 0.
+     */
+    suspend fun storageBytes(): Long = 0L
+
+    /** Delete every downloaded model for this provider and reset states. */
+    suspend fun clearAll() {}
+
+    /**
+     * Trigger model acquisition for the given pair if it is not already
+     * [ModelState.Ready]. Suspends until ready or throws on failure.
+     * Safe to call multiple times concurrently.
+     */
+    suspend fun ensureModel(source: String, target: String)
+
+    /**
+     * Translate [text] from [source] to [target]. Implementations must
+     * call [ensureModel] internally if the model is not ready.
+     */
+    suspend fun translate(text: String, source: String, target: String): String
+}
+
+sealed class ModelState {
+    object NotInstalled : ModelState()
+
+    /** [progress] in 0f..1f, or -1f when total size is unknown. */
+    data class Downloading(val progress: Float) : ModelState()
+    object Ready : ModelState()
+    data class Failed(val error: Throwable) : ModelState()
+}

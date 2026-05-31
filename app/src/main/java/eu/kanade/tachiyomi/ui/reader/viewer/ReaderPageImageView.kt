@@ -169,6 +169,13 @@ open class ReaderPageImageView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Exposes the inner [SubsamplingScaleImageView] for callers that need to map between
+     * source-bitmap and view coordinates (e.g. the translation overlay). Null for animated
+     * images or before the page is ready.
+     */
+    fun getSubsamplingView(): SubsamplingScaleImageView? = pageView as? SubsamplingScaleImageView
+
     fun recycle() = pageView?.let {
         when (it) {
             is SubsamplingScaleImageView -> it.recycle()

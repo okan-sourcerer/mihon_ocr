@@ -64,6 +64,12 @@ fun ReaderAppBars(
     cropEnabled: Boolean,
     onClickCropBorder: () -> Unit,
     onClickSettings: () -> Unit,
+
+    translateEnabled: Boolean,
+    onToggleTranslate: () -> Unit,
+    onRefreshTranslate: () -> Unit,
+    onPickTranslateModel: () -> Unit,
+    onPickTranslateLanguage: () -> Unit,
 ) {
     val isRtl = viewer is R2LPagerViewer
     val backgroundColor = MaterialTheme.colorScheme
@@ -90,6 +96,11 @@ fun ReaderAppBars(
                 onOpenInWebView = onOpenInWebView,
                 onOpenInBrowser = onOpenInBrowser,
                 onShare = onShare,
+                translateEnabled = translateEnabled,
+                onToggleTranslate = onToggleTranslate,
+                onRefreshTranslate = onRefreshTranslate,
+                onPickTranslateModel = onPickTranslateModel,
+                onPickTranslateLanguage = onPickTranslateLanguage,
             )
         }
 
