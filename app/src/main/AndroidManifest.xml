@@ -33,6 +33,9 @@
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <!-- Local sync with the MyMangaList app (signature-protected ContentProvider) -->
+    <uses-permission android:name="com.example.mymangalist.permission.SYNC" />
+
     <application
         android:name=".App"
         android:allowBackup="false"

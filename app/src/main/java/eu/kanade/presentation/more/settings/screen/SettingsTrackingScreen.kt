@@ -171,6 +171,11 @@ object SettingsTrackingScreen : SearchableSettings {
                         login = { context.openInBrowser(BangumiApi.authUrl(), forceDefaultBrowser = true) },
                         logout = { dialog = LogoutDialog(trackerManager.bangumi) },
                     ),
+                    Preference.PreferenceItem.TrackerPreference(
+                        tracker = trackerManager.myMangaList,
+                        login = { dialog = LoginDialog(trackerManager.myMangaList, MR.strings.username) },
+                        logout = { dialog = LogoutDialog(trackerManager.myMangaList) },
+                    ),
                     Preference.PreferenceItem.InfoPreference(stringResource(MR.strings.tracking_info)),
                 ),
             ),

@@ -61,8 +61,8 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: Mihon OCR ${{ github.ref_name }}
-          body: |
-            Install `mihon-ocr-${{ github.ref_name }}.apk` if unsure which to pick.
+          # Release notes / in-app changelog come from this curated file. Edit it before each tag.
+          body_path: ${{ github.workspace }}/CHANGELOG_LATEST.md
           draft: false
           prerelease: false
           files: |

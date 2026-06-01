@@ -11,6 +11,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import eu.kanade.tachiyomi.data.notification.NotificationHandler
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -107,7 +108,13 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
                 throw Exception("Unsuccessful response")
             }
             notifier.cancel()
-            notifier.promptInstall(apkFile.getUriCompat(context))
+            val apkUri = apkFile.getUriCompat(context)
+            notifier.promptInstall(apkUri)
+            // Best-effort: launch the installer directly so the update proceeds
+            // even when notifications are disabled (the notification above is the
+            // fallback). The OS may block this background activity launch if the
+            // app isn't foreground — in that case the notification still works.
+            runCatching { context.startActivity(NotificationHandler.installApkIntent(apkUri)) }
         } catch (e: Exception) {
             val shouldCancel = e is CancellationException ||
                 (e is StreamResetException && e.errorCode == ErrorCode.CANCEL)
