@@ -51,28 +51,28 @@ class MmlApi(private val trackId: Long) {
         val results = mutableListOf<TrackSearch>()
         try {
             context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-            val idIdx = c.getColumnIndexOrThrow(COL_LOCAL_ID)
-            val nameIdx = c.getColumnIndexOrThrow(COL_NAME)
-            val latestIdx = c.getColumnIndexOrThrow(COL_LATEST)
-            val lastReadIdx = c.getColumnIndexOrThrow(COL_LAST_READ)
-            val coverIdx = c.getColumnIndexOrThrow(COL_COVER)
-            val statusIdx = c.getColumnIndexOrThrow(COL_USER_STATUS)
-            while (c.moveToNext()) {
-                val localId = c.getLong(idIdx)
-                val latest = c.getString(latestIdx)?.toDoubleOrNull() ?: 0.0
-                val lastRead = c.getString(lastReadIdx)?.toDoubleOrNull() ?: 0.0
-                results += TrackSearch.create(trackId).apply {
-                    remote_id = localId
-                    title = c.getString(nameIdx).orEmpty()
-                    cover_url = c.getString(coverIdx).orEmpty()
-                    total_chapters = latest.toLong()
-                    last_chapter_read = lastRead
-                    tracking_url = "$AUTHORITY/entries/$localId"
-                    summary = ""
-                    status = MyMangaList.mmlToTrackStatus(c.getString(statusIdx))
+                val idIdx = c.getColumnIndexOrThrow(COL_LOCAL_ID)
+                val nameIdx = c.getColumnIndexOrThrow(COL_NAME)
+                val latestIdx = c.getColumnIndexOrThrow(COL_LATEST)
+                val lastReadIdx = c.getColumnIndexOrThrow(COL_LAST_READ)
+                val coverIdx = c.getColumnIndexOrThrow(COL_COVER)
+                val statusIdx = c.getColumnIndexOrThrow(COL_USER_STATUS)
+                while (c.moveToNext()) {
+                    val localId = c.getLong(idIdx)
+                    val latest = c.getString(latestIdx)?.toDoubleOrNull() ?: 0.0
+                    val lastRead = c.getString(lastReadIdx)?.toDoubleOrNull() ?: 0.0
+                    results += TrackSearch.create(trackId).apply {
+                        remote_id = localId
+                        title = c.getString(nameIdx).orEmpty()
+                        cover_url = c.getString(coverIdx).orEmpty()
+                        total_chapters = latest.toLong()
+                        last_chapter_read = lastRead
+                        tracking_url = "$AUTHORITY/entries/$localId"
+                        summary = ""
+                        status = MyMangaList.mmlToTrackStatus(c.getString(statusIdx))
+                    }
                 }
             }
-        }
         } catch (e: Exception) {
             logcat(LogPriority.WARN, e) { "MyMangaList sync query failed; is the app installed and co-signed?" }
         }
