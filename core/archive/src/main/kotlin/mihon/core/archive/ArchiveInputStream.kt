@@ -31,20 +31,25 @@ internal class ArchiveInputStream(buffer: Long, size: Long) : InputStream() {
     private val oneByteBuffer = ByteBuffer.allocateDirect(1)
 
     override fun read(): Int {
-        read(oneByteBuffer)
+        oneByteBuffer.clear()
+        Archive.readData(archive, oneByteBuffer)
+        oneByteBuffer.flip()
         return if (oneByteBuffer.hasRemaining()) oneByteBuffer.get().toUByte().toInt() else -1
     }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        // Honor off/len: read only into the caller's window. The previous version
+        // called ByteBuffer.clear(), which reset position/limit to the array's full
+        // capacity — discarding `off`/`len`. That let read() return MORE bytes than
+        // requested (and write at index 0 instead of `off`). Partial-read consumers
+        // like BitmapFactory.decodeStream (its JavaInputStreamAdaptor requests fixed
+        // chunks) then overran Skia's destination buffer → native SIGSEGV in
+        // __memmove when decoding archive-backed (downloaded CBZ) pages.
         val buffer = ByteBuffer.wrap(b, off, len)
-        read(buffer)
-        return if (buffer.hasRemaining()) buffer.remaining() else -1
-    }
-
-    private fun read(buffer: ByteBuffer) {
-        buffer.clear()
         Archive.readData(archive, buffer)
-        buffer.flip()
+        val bytesRead = buffer.position() - off
+        return if (bytesRead > 0) bytesRead else -1
     }
 
     override fun close() {

@@ -80,3 +80,36 @@
 # Firebase
 -keep class com.google.firebase.installations.** { *; }
 -keep interface com.google.firebase.installations.** { *; }
+
+##---------------Begin: ML Kit (on-device translate + OCR) ----------
+# ML Kit wires its translators/recognizers through a component-based DI system
+# whose ComponentRegistrars are referenced only by name from the manifest. R8
+# full mode (the AGP 8 default) strips them and removes injected fields such as
+# com.google.mlkit.nl.translate.internal.TranslatorImpl$Factory.zzc, which then
+# reads back null at runtime -> NullPointerException in release builds only
+# (e.g. opening the translate model-download screen). Keep ML Kit, its generated
+# GMS internals, and the Firebase component registrars/SDK-kept members.
+-keep class com.google.mlkit.** { *; }
+-keep interface com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+
+-keep class com.google.android.gms.internal.mlkit_translate.** { *; }
+-keep class com.google.android.gms.internal.mlkit_common.** { *; }
+-dontwarn com.google.android.gms.internal.**
+
+# Component graph ML Kit relies on at runtime (registered via manifest metadata).
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-keep @com.google.android.gms.common.annotation.KeepForSdk class * { *; }
+-keepclassmembers class * {
+    @com.google.android.gms.common.annotation.KeepForSdk *;
+}
+##---------------End: ML Kit ----------
+
+##---------------Begin: ONNX Runtime (OPUS-MT, NLLB, CTD, Paddle OCR) ----------
+# These providers run their models on ONNX Runtime, a JNI library whose Java
+# classes (OrtEnvironment, OrtSession, OnnxTensor, callbacks, etc.) are looked up
+# from native code by name. R8 stripping/renaming them causes UnsatisfiedLinkError
+# / NoSuchMethodError at model load in release builds. Keep the whole package.
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+##---------------End: ONNX Runtime ----------

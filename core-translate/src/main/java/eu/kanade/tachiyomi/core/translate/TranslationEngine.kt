@@ -276,9 +276,19 @@ object TranslationEngine {
         val lines = result.lines
         tlog(TAG) { "detected source=$sourceLang, lines=${lines.size}" }
 
-        // For providers that don't auto-download (OPUS), bail loudly when the
-        // model for the (now-known) source language isn't installed — the
-        // caller surfaces a message instead of silently rendering the original.
+        // If the page has no text in a source script we translate (all our sources
+        // are CJK), there's nothing to do — and we must NOT prompt for a model
+        // download. Covers already-English pages and ones mis-detected as zh. This
+        // runs before needsDownload() so OPUS/NLLB don't ask the user to download a
+        // model for a page that has nothing translatable on it.
+        if (lines.none { containsSourceScript(it.text) }) {
+            tlog(TAG) { "no CJK source text on page — leaving original (no model prompt)" }
+            return@withContext emptyList()
+        }
+
+        // For providers that don't auto-download (OPUS/NLLB), bail loudly when the
+        // model for the (now-known) source language isn't installed — the caller
+        // surfaces a message instead of silently rendering the original.
         if (needsDownload(sourceLang, targetLang)) {
             tlog(TAG) { "model not installed for $sourceLang→$targetLang" }
             throw TranslationModelNotReadyException(sourceLang)
@@ -301,6 +311,19 @@ object TranslationEngine {
                     val orientation = cluster.orientation
                     val sorted = cluster.lines.sortedInReadingOrder(orientation)
                     val original = sorted.joinToString(separator = " ") { it.text }
+
+                    // Skip text that isn't in a source script we translate. All our
+                    // sources are CJK, so a cluster with no CJK characters is not
+                    // ours to translate — e.g. already-English captions/SFX, text the
+                    // scanlator localized, or text on a page whose language was
+                    // mis-detected (English wrongly reported as zh). Leaving it
+                    // untouched avoids re-rendering identical text (which looks worse
+                    // than the original).
+                    if (!containsSourceScript(original)) {
+                        tlog(TAG) { "  cluster[$ci] skipped (no CJK source script): 「$original」" }
+                        return@async null
+                    }
+
                     val translated = runCatching { translateProtected(provider, original, sourceLang, targetLang) }
                         .onFailure { Log.w(TAG, "  cluster[$ci] translate failed: ${it.message}") }
                         .getOrDefault(original)
@@ -309,6 +332,16 @@ object TranslationEngine {
                             "    original:   「$original」\n" +
                             "    translated: 「$translated」"
                     }
+
+                    // If the provider returned essentially the same text we changed
+                    // nothing — don't overlay it (re-drawing the original only
+                    // degrades it). Catches pass-through of already-target-language
+                    // text and untranslatable tokens.
+                    if (translated.isBlank() || translated.trim().equals(original.trim(), ignoreCase = true)) {
+                        tlog(TAG) { "  cluster[$ci] skipped (translation unchanged): 「$original」" }
+                        return@async null
+                    }
+
                     val rawBox = sorted.unionBox()
                     val (renderBox, renderAngle) = if (orientation == Orientation.VERTICAL) {
                         boundedTransposeRect(rawBox, bitmap.width, bitmap.height) to 0f
@@ -333,7 +366,7 @@ object TranslationEngine {
                         isVertical = orientation == Orientation.VERTICAL,
                     )
                 }
-            }.map { it.await() }
+            }.mapNotNull { it.await() }
         }
     }
 
@@ -508,6 +541,25 @@ object TranslationEngine {
         if (left + newW > imgW) left = imgW - newW
         if (top + newH > imgH) top = imgH - newH
         return Rect(left, top, left + newW, top + newH)
+    }
+
+    /**
+     * True if [text] contains at least one character from a source script we
+     * translate (Japanese kana, CJK ideographs, or Korean Hangul). Used to skip
+     * clusters that are already Latin/English so we don't re-render them over the
+     * page. Punctuation/number-only and pure-Latin blocks return false.
+     */
+    private fun containsSourceScript(text: String): Boolean = text.any { ch ->
+        when (ch.code) {
+            in 0x3040..0x30FF -> true // Hiragana + Katakana
+            in 0x3400..0x4DBF -> true // CJK Unified Ideographs Extension A
+            in 0x4E00..0x9FFF -> true // CJK Unified Ideographs
+            in 0xF900..0xFAFF -> true // CJK Compatibility Ideographs
+            in 0xAC00..0xD7A3 -> true // Hangul syllables
+            in 0x1100..0x11FF -> true // Hangul Jamo
+            in 0x3130..0x318F -> true // Hangul Compatibility Jamo
+            else -> false
+        }
     }
 
     private const val TAG = "TranslationEngine"

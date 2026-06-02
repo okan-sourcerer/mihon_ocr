@@ -170,8 +170,9 @@ class TranslationOverlayView @JvmOverloads constructor(
         // NOTE: do NOT clear items / recycle patches here. RecyclerView
         // temporarily detaches item views during normal scroll caching, and
         // the view is reattached without a rebind — clearing here would wipe a
-        // still-valid overlay (scroll away + back = blank). Patch recycling is
-        // owned by clear()/recycle()/updateBlocks(), which run on real teardown.
+        // still-valid overlay (scroll away + back = blank). Patch bitmaps are
+        // released to GC by clear()/updateBlocks(); they are never manually
+        // recycled while a frame may still be drawing them.
     }
 
     fun updateBlocks(
@@ -209,10 +210,15 @@ class TranslationOverlayView @JvmOverloads constructor(
                 buildRenderItems(blocks, sourceBitmap, imageToViewMatrix)
             }
             if (generation != buildGeneration) {
+                // Never installed or drawn — safe to free immediately.
                 built.forEach { it.patch?.recycle() }
                 return@launch
             }
-            recyclePatches()
+            // Don't recycle the outgoing items' patches here: this view is
+            // hardware-accelerated, so the RenderThread may still be drawing them
+            // from an in-flight frame. Calling Bitmap.recycle() frees the native
+            // pixels mid-draw and crashes libhwui (SIGSEGV on RenderThread). Drop
+            // the references and let GC reclaim them instead.
             items = built
             tlog("TranslateOverlay") { "updateBlocks complete: ${items.size} items rendered" }
             invalidate()
@@ -341,7 +347,9 @@ class TranslationOverlayView @JvmOverloads constructor(
         // Invalidate any in-flight async build so it discards (and recycles its
         // patches) instead of installing onto a now-cleared/rebound page.
         buildGeneration++
-        recyclePatches()
+        // Drop references and let GC reclaim the patch bitmaps — never recycle()
+        // them here, a hardware-accelerated frame may still reference them on the
+        // RenderThread (use-after-free → native crash).
         items = emptyList()
         invalidate()
     }
@@ -365,10 +373,6 @@ class TranslationOverlayView @JvmOverloads constructor(
             }
         }
         if (changed) invalidate()
-    }
-
-    private fun recyclePatches() {
-        for (item in items) item.patch?.recycle()
     }
 
     override fun onDraw(canvas: Canvas) {
