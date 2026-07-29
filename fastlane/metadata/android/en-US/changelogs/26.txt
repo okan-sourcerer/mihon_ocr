@@ -1,0 +1,1 @@
+Synced with upstream Mihon (through v0.20.1 + latest commits). This restores compatibility with newer extensions (TachiyomiX 1.6) and brings in all upstream fixes and features. On-device OCR translation and local tracker sync are unchanged.
