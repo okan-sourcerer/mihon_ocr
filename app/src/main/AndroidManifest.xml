@@ -85,6 +85,17 @@
                 <data android:host="extension-store" />
             </intent-filter>
 
+            <!-- Deeplink into a series by tracker entry, e.g. from a tracker app -->
+            <intent-filter android:label="@string/track_deeplink_title">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="mihon" />
+                <data android:host="track" />
+            </intent-filter>
+
             <!-- Open backup files -->
             <intent-filter android:label="@string/pref_restore_backup">
                 <action android:name="android.intent.action.VIEW" />

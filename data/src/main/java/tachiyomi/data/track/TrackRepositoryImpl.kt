@@ -24,6 +24,12 @@ class TrackRepositoryImpl(
             .awaitAsList()
     }
 
+    override suspend fun getMangaIdsByRemoteId(trackerId: Long, remoteId: Long): List<Long> {
+        return database.manga_syncQueries
+            .getMangaIdsByRemoteId(trackerId, remoteId)
+            .awaitAsList()
+    }
+
     override fun getTracksAsFlow(): Flow<List<Track>> {
         return database.manga_syncQueries
             .getTracks(TrackMapper::mapTrack)

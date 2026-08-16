@@ -87,6 +87,7 @@ import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
 import eu.kanade.tachiyomi.ui.deeplink.DeepLinkScreen
+import eu.kanade.tachiyomi.ui.deeplink.TrackerDeepLinkScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.more.NewUpdateScreen
@@ -581,6 +582,22 @@ class MainActivity : BaseActivity() {
                         navigator.push(ExtensionStoresScreen(repoUrl))
                     }
                 }
+                // Deep link into a series by tracker entry, e.g. from a tracker app
+                else if (intent.isTrackerDeepLinkIntent()) {
+                    val data = intent.data
+                    val trackerId = data?.getQueryParameter("trackerId")?.toLongOrNull()
+                    val remoteId = data?.getQueryParameter("remoteId")?.toLongOrNull()
+                    if (trackerId != null && remoteId != null) {
+                        navigator.popUntilRoot()
+                        navigator.push(
+                            TrackerDeepLinkScreen(
+                                trackerId = trackerId,
+                                remoteId = remoteId,
+                                fallbackQuery = data.getQueryParameter("title").orEmpty(),
+                            ),
+                        )
+                    }
+                }
                 null
             }
             else -> return false
@@ -597,6 +614,18 @@ class MainActivity : BaseActivity() {
     private fun Intent.isAddExtensionStoreIntent(): Boolean {
         return (scheme == "tachiyomi" && data?.host == "add-repo") ||
             (scheme == "mihon" && data?.host == "extension-store")
+    }
+
+    /**
+     * `mihon://track?trackerId=<id>&remoteId=<id>[&title=<title>]`
+     *
+     * `trackerId` is Mihon's own tracker id (the `Tracker.id` / `sync_id`
+     * value), `remoteId` the series id on that tracker. The optional `title`
+     * is used to fall back to a global search when the series isn't tracked
+     * in this library yet.
+     */
+    private fun Intent.isTrackerDeepLinkIntent(): Boolean {
+        return scheme == "mihon" && data?.host == "track"
     }
 
     companion object {
