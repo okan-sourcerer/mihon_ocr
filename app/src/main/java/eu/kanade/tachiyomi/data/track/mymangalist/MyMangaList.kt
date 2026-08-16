@@ -6,7 +6,7 @@ import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import kotlinx.collections.immutable.ImmutableList
-import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 import tachiyomi.i18n.MR
 import tachiyomi.domain.track.model.Track as DomainTrack
 
@@ -41,9 +41,16 @@ class MyMangaList(id: Long) : BaseTracker(id, "MyMangaList") {
 
     override fun getCompletionStatus(): Long = COMPLETED
 
-    override fun getScoreList(): ImmutableList<String> = persistentListOf()
+    override fun getScoreList(): ImmutableList<String> = SCORE_LIST
 
-    override fun displayScore(track: DomainTrack): String = ""
+    override fun indexToScore(index: Int): Double =
+        if (index == 0) 0.0 else SCORE_LIST[index].toDouble()
+
+    // get10PointScore is left to BaseTracker: MyMangaList already rates out of 10,
+    // so the stored score needs no conversion.
+
+    override fun displayScore(track: DomainTrack): String =
+        if (track.score <= 0.0) UNSET_SCORE else track.score.toString()
 
     override suspend fun update(track: Track, didReadChapter: Boolean): Track {
         // Keep Mihon's own track status sensible for display; this status is NOT pushed to MyMangaList.
@@ -54,12 +61,12 @@ class MyMangaList(id: Long) : BaseTracker(id, "MyMangaList") {
                 READING
             }
         }
-        api.setProgress(track.remote_id, track.last_chapter_read.toInt())
+        api.setProgress(track.remote_id, track.last_chapter_read.toInt(), track.score)
         return track
     }
 
     override suspend fun bind(track: Track, hasReadChapters: Boolean): Track {
-        api.setProgress(track.remote_id, track.last_chapter_read.toInt())
+        api.setProgress(track.remote_id, track.last_chapter_read.toInt(), track.score)
         return track
     }
 
@@ -72,6 +79,10 @@ class MyMangaList(id: Long) : BaseTracker(id, "MyMangaList") {
         if (remote.last_chapter_read > track.last_chapter_read) {
             track.last_chapter_read = remote.last_chapter_read
         }
+        // Rating is owned by MyMangaList, so take it as-is rather than max-merging: an edit there
+        // (including lowering it) should win, and this is what keeps a rating set outside Mihon
+        // from being invisible here.
+        track.score = remote.score
         return track
     }
 
@@ -85,6 +96,17 @@ class MyMangaList(id: Long) : BaseTracker(id, "MyMangaList") {
         const val COMPLETED = 2L
         const val WANT_TO_READ = 3L
         const val WAITING = 4L
+
+        private const val UNSET_SCORE = "-"
+
+        /**
+         * MyMangaList rates 1-10 and accepts decimals, so this quantizes to half
+         * points: fine enough not to lose much of a typed value, short enough to
+         * stay usable in a picker. Index 0 is "unset", matching the other trackers.
+         */
+        private val SCORE_LIST: ImmutableList<String> = (
+            listOf(UNSET_SCORE) + (2..20).map { (it / 2.0).toString() }
+            ).toImmutableList()
 
         // MyMangaList user-status strings (see ContentConstants.UserContent in that app).
         // Read-only: used solely to display a sensible status in Mihon's bind sheet. Mihon never
