@@ -123,4 +123,9 @@ data class DummyTracker(
         track: eu.kanade.tachiyomi.data.database.models.Track,
         private: Boolean,
     ) = Unit
+
+    override suspend fun setRemoteReview(
+        track: eu.kanade.tachiyomi.data.database.models.Track,
+        review: String?,
+    ) = Unit
 }

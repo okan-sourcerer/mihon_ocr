@@ -17,4 +17,6 @@ data class Track(
     val startDate: Long,
     val finishDate: Long,
     val private: Boolean,
+    /** The user's own written review. Null when the tracker has no review, or none was written. */
+    val review: String?,
 ) : Serializable

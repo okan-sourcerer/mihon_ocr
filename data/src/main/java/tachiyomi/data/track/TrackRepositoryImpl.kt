@@ -74,6 +74,7 @@ class TrackRepositoryImpl(
                     startDate = mangaTrack.startDate,
                     finishDate = mangaTrack.finishDate,
                     private = mangaTrack.private,
+                    review = mangaTrack.review,
                 )
             }
         }

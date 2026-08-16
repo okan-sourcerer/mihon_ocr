@@ -42,10 +42,19 @@ class MmlApi(private val trackId: Long) {
      * set inside MyMangaList itself. The cost is that a rating can be changed from Mihon but not
      * cleared there; clearing stays a MyMangaList action.
      */
-    suspend fun setProgress(localId: Long, lastChapterRead: Int, rating: Double? = null): Unit = withIOContext {
+    suspend fun setProgress(
+        localId: Long,
+        lastChapterRead: Int,
+        rating: Double? = null,
+        review: String? = null,
+    ): Unit = withIOContext {
         val values = ContentValues().apply {
             put(VAL_LAST_READ, lastChapterRead)
             rating?.takeIf { it > 0.0 }?.let { put(VAL_RATING, it) }
+            // Unlike rating, an empty review is sent: clearing one has to be
+            // possible, and unlike a score there is no "0 means untouched"
+            // ambiguity to trip over.
+            review?.let { put(VAL_COMMENT, it) }
         }
         try {
             context.contentResolver.update(entryUri(localId), values, null, null)
@@ -69,6 +78,7 @@ class MmlApi(private val trackId: Long) {
                 // Tolerated as missing so this build still works against a MyMangaList
                 // that predates the rating column.
                 val ratingIdx = c.getColumnIndex(COL_RATING)
+                val commentIdx = c.getColumnIndex(COL_COMMENT)
                 while (c.moveToNext()) {
                     val localId = c.getLong(idIdx)
                     val latest = c.getString(latestIdx)?.toDoubleOrNull() ?: 0.0
@@ -83,6 +93,7 @@ class MmlApi(private val trackId: Long) {
                         summary = ""
                         status = MyMangaList.mmlToTrackStatus(c.getString(statusIdx))
                         score = if (ratingIdx >= 0) c.getDouble(ratingIdx) else 0.0
+                        review = if (commentIdx >= 0) c.getString(commentIdx)?.takeIf { it.isNotBlank() } else null
                     }
                 }
             }
@@ -107,8 +118,10 @@ class MmlApi(private val trackId: Long) {
         const val COL_COVER = "cover_url"
         const val COL_USER_STATUS = "user_status"
         const val COL_RATING = "content_rating"
+        const val COL_COMMENT = "content_comment"
 
         const val VAL_LAST_READ = "last_read_chapter"
         const val VAL_RATING = "content_rating"
+        const val VAL_COMMENT = "content_comment"
     }
 }

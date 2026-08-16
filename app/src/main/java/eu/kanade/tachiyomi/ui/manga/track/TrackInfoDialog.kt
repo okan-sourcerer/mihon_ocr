@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,6 +27,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -152,6 +156,14 @@ data class TrackInfoDialogHomeScreen(
                         track = it.track!!,
                         serviceId = it.tracker.id,
                         start = false,
+                    ),
+                )
+            },
+            onReviewEdit = {
+                navigator.push(
+                    TrackReviewEditorScreen(
+                        track = it.track!!,
+                        serviceId = it.tracker.id,
                     ),
                 )
             },
@@ -500,6 +512,54 @@ private data class TrackScoreSelectorScreen(
         @Immutable
         data class State(
             val selection: String,
+        )
+    }
+}
+
+/** Free-text editor for the user's review of a series on a tracker. */
+private data class TrackReviewEditorScreen(
+    private val track: Track,
+    private val serviceId: Long,
+) : Screen() {
+
+    @Composable
+    override fun Content() {
+        val navigator = LocalNavigator.currentOrThrow
+        val tracker = remember { Injekt.get<TrackerManager>().get(serviceId)!! }
+        val scope = rememberCoroutineScope()
+        var text by rememberSaveable { mutableStateOf(track.review.orEmpty()) }
+
+        AlertDialog(
+            onDismissRequest = navigator::pop,
+            title = { Text(text = stringResource(MR.strings.track_review)) },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(text = stringResource(MR.strings.track_review_hint)) },
+                    minLines = 4,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = navigator::pop) {
+                    Text(text = stringResource(MR.strings.action_cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        // Not cancellable with the dialog: popping would otherwise
+                        // cancel the write before it reaches the tracker.
+                        scope.launchNonCancellable {
+                            tracker.setRemoteReview(track.toDbTrack(), text)
+                        }
+                        navigator.pop()
+                    },
+                ) {
+                    Text(text = stringResource(MR.strings.action_save))
+                }
+            },
         )
     }
 }

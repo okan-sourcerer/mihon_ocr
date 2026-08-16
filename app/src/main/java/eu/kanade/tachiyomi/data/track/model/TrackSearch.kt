@@ -32,6 +32,8 @@ class TrackSearch : Track {
 
     override var private: Boolean = false
 
+    override var review: String? = null
+
     override lateinit var tracking_url: String
 
     var authors: List<String> = emptyList()

@@ -27,6 +27,9 @@ data class BackupTracking(
     @ProtoNumber(11) var finishedReadingDate: Long = 0,
     @ProtoNumber(12) var private: Boolean = false,
     @ProtoNumber(100) var mediaId: Long = 0,
+    // Fork-specific fields start at 900 so they can never collide with a field
+    // upstream adds next.
+    @ProtoNumber(900) var review: String? = null,
 ) {
 
     @Suppress("DEPRECATION")
@@ -50,6 +53,7 @@ data class BackupTracking(
             finishDate = this@BackupTracking.finishedReadingDate,
             remoteUrl = this@BackupTracking.trackingUrl,
             private = this@BackupTracking.private,
+            review = this@BackupTracking.review,
         )
     }
 }
@@ -69,6 +73,7 @@ val backupTrackMapper = {
         startDate: Long,
         finishDate: Long,
         private: Boolean,
+        review: String?,
     ->
     BackupTracking(
         syncId = syncId.toInt(),
@@ -84,5 +89,6 @@ val backupTrackMapper = {
         finishedReadingDate = finishDate,
         trackingUrl = remoteUrl,
         private = private,
+        review = review,
     )
 }

@@ -71,6 +71,7 @@ fun TrackInfoDialogHome(
     onScoreClick: (TrackItem) -> Unit,
     onStartDateEdit: (TrackItem) -> Unit,
     onEndDateEdit: (TrackItem) -> Unit,
+    onReviewEdit: (TrackItem) -> Unit,
     onNewSearch: (TrackItem) -> Unit,
     onOpenInBrowser: (TrackItem) -> Unit,
     onRemoved: (TrackItem) -> Unit,
@@ -91,6 +92,7 @@ fun TrackInfoDialogHome(
                 val supportsScoring = item.tracker.getScoreList().isNotEmpty()
                 val supportsReadingDates = item.tracker.supportsReadingDates
                 val supportsPrivate = item.tracker.supportsPrivateTracking
+                val supportsReview = item.tracker.supportsReview
                 TrackInfoItem(
                     title = item.track.title,
                     tracker = item.tracker,
@@ -118,6 +120,9 @@ fun TrackInfoDialogHome(
                         .takeIf { supportsReadingDates && item.track.finishDate != 0L },
                     onEndDateClick = { onEndDateEdit(item) }
                         .takeIf { supportsReadingDates },
+                    review = item.track.review?.takeIf { supportsReview && it.isNotBlank() },
+                    onReviewClick = { onReviewEdit(item) }
+                        .takeIf { supportsReview },
                     onNewSearch = { onNewSearch(item) },
                     onOpenInBrowser = { onOpenInBrowser(item) },
                     onRemoved = { onRemoved(item) },
@@ -150,6 +155,8 @@ private fun TrackInfoItem(
     onStartDateClick: (() -> Unit)?,
     endDate: String?,
     onEndDateClick: (() -> Unit)?,
+    review: String?,
+    onReviewClick: (() -> Unit)?,
     onNewSearch: () -> Unit,
     onOpenInBrowser: () -> Unit,
     onRemoved: () -> Unit,
@@ -265,6 +272,18 @@ private fun TrackInfoItem(
                             onClick = onEndDateClick,
                         )
                     }
+                }
+
+                // Full width rather than sharing a row: a review is free text and
+                // needs the space, unlike the single-value fields above.
+                if (onReviewClick != null) {
+                    HorizontalDivider()
+                    TrackDetailsItem(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = review,
+                        placeholder = stringResource(MR.strings.track_review),
+                        onClick = onReviewClick,
+                    )
                 }
             }
         }

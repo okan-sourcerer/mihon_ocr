@@ -446,6 +446,7 @@ class MangaRestorer(
                     track.startDate,
                     track.finishDate,
                     track.private,
+                    track.review,
                     track.id,
                 )
             }

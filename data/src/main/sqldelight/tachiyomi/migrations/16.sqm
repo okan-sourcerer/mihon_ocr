@@ -1,0 +1,5 @@
+-- The user's own written review of a series, per tracker entry.
+--
+-- Nullable with no default: null means "no review", which is distinct from an
+-- empty one, and lets a tracker that has no review concept simply leave it be.
+ALTER TABLE manga_sync ADD COLUMN review TEXT;

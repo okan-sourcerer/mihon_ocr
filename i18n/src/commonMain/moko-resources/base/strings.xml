@@ -859,6 +859,8 @@
     <string name="translate_action_pick_model">Translation model…</string>
     <string name="translate_action_pick_language">Translation language…</string>
     <string name="manga_last_read_info">Last read %1$s · %2$s</string>
+    <string name="track_review">Review</string>
+    <string name="track_review_hint">What did you think of this series?</string>
     <string name="track_deeplink_title">Open tracked series</string>
     <string name="track_deeplink_not_found">No matching series found on this device</string>
     <string name="translate_pref_info_auto">Translate series info automatically</string>

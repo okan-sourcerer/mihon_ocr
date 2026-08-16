@@ -41,6 +41,8 @@ class MyMangaList(id: Long) : BaseTracker(id, "MyMangaList") {
 
     override fun getCompletionStatus(): Long = COMPLETED
 
+    override val supportsReview: Boolean = true
+
     override fun getScoreList(): ImmutableList<String> = SCORE_LIST
 
     override fun indexToScore(index: Int): Double =
@@ -61,12 +63,12 @@ class MyMangaList(id: Long) : BaseTracker(id, "MyMangaList") {
                 READING
             }
         }
-        api.setProgress(track.remote_id, track.last_chapter_read.toInt(), track.score)
+        api.setProgress(track.remote_id, track.last_chapter_read.toInt(), track.score, track.review)
         return track
     }
 
     override suspend fun bind(track: Track, hasReadChapters: Boolean): Track {
-        api.setProgress(track.remote_id, track.last_chapter_read.toInt(), track.score)
+        api.setProgress(track.remote_id, track.last_chapter_read.toInt(), track.score, track.review)
         return track
     }
 
@@ -83,6 +85,7 @@ class MyMangaList(id: Long) : BaseTracker(id, "MyMangaList") {
         // (including lowering it) should win, and this is what keeps a rating set outside Mihon
         // from being invisible here.
         track.score = remote.score
+        track.review = remote.review
         return track
     }
 

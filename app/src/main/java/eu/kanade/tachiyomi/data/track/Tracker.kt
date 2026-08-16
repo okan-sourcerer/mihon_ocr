@@ -85,4 +85,13 @@ interface Tracker {
     suspend fun setRemoteFinishDate(track: Track, epochMillis: Long)
 
     suspend fun setRemotePrivate(track: Track, private: Boolean)
+
+    /**
+     * Whether this tracker can store a written review. False by default: most
+     * trackers have no such concept, and the track sheet hides the row for them
+     * rather than offering an edit that would go nowhere.
+     */
+    val supportsReview: Boolean get() = false
+
+    suspend fun setRemoteReview(track: Track, review: String?)
 }

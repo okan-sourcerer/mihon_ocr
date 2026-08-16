@@ -116,6 +116,11 @@ abstract class BaseTracker(
         updateRemote(track)
     }
 
+    override suspend fun setRemoteReview(track: Track, review: String?) {
+        track.review = review?.takeIf { it.isNotBlank() }
+        updateRemote(track)
+    }
+
     override suspend fun setRemoteStartDate(track: Track, epochMillis: Long) {
         track.started_reading_date = epochMillis
         updateRemote(track)

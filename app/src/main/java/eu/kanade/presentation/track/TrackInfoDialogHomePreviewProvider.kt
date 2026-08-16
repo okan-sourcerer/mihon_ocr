@@ -26,6 +26,7 @@ internal class TrackInfoDialogHomePreviewProvider :
         startDate = 0L,
         finishDate = 0L,
         private = false,
+        review = null,
     )
     private val privateTrack = aTrack.copy(private = true)
     private val trackItemWithoutTrack = TrackItem(
@@ -62,6 +63,7 @@ internal class TrackInfoDialogHomePreviewProvider :
             onScoreClick = {},
             onStartDateEdit = {},
             onEndDateEdit = {},
+            onReviewEdit = {},
             onNewSearch = {},
             onOpenInBrowser = {},
             onRemoved = {},
@@ -79,6 +81,7 @@ internal class TrackInfoDialogHomePreviewProvider :
             onScoreClick = {},
             onStartDateEdit = {},
             onEndDateEdit = {},
+            onReviewEdit = {},
             onNewSearch = {},
             onOpenInBrowser = {},
             onRemoved = {},
@@ -96,6 +99,7 @@ internal class TrackInfoDialogHomePreviewProvider :
             onScoreClick = {},
             onStartDateEdit = {},
             onEndDateEdit = {},
+            onReviewEdit = {},
             onNewSearch = {},
             onOpenInBrowser = {},
             onRemoved = {},
