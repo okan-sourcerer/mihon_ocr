@@ -1,3 +1,5 @@
 The series screen now shows when you last read a series and which chapter it was, right below the description.
 
 Series titles and descriptions can also be translated on-device, via "Translate info" in the overflow menu. The original title stays in place with the translation shown beneath it, and the description can be switched between the original and translated versions. Manual by default; it can be set to run automatically for library entries in Translation settings.
+
+Another app on this device can now open a series directly by its tracker entry.

@@ -6,6 +6,11 @@
   - The description gets an **Original / Translated** switch, shown only once a translation exists.
   - Translations are stored, so reopening a series doesn't re-translate it. They're also kept in backups.
   - Off by default. **Translate series info automatically** in Translation settings will translate library entries as you open them.
+- Another app on this device can now open a series directly by its tracker entry. If nothing is linked to that entry, a series you have read but never added to your library is still matched by title, so you land on the existing entry with its history rather than a fresh search.
+
+### Changed
+
+- The MyMangaList tracker moved to internal id **99** to stop colliding with a tracker added upstream. Existing tracked series and your sign-in are migrated automatically. Anything integrating with this fork by tracker id needs to use 99.
 
 ### Improved
 
