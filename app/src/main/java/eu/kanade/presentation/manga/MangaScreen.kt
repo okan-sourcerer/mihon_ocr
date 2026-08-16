@@ -439,7 +439,7 @@ private fun MangaScreenSmallImpl(
                             MangaLastReadChip(
                                 chapterName = lastRead.chapterName,
                                 readAtMillis = lastRead.readAtMillis,
-                                modifier = Modifier.padding(top = 8.dp),
+                                modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
                             )
                         }
                     }
@@ -675,7 +675,7 @@ fun MangaScreenLargeImpl(
                             MangaLastReadChip(
                                 chapterName = lastRead.chapterName,
                                 readAtMillis = lastRead.readAtMillis,
-                                modifier = Modifier.padding(top = 8.dp),
+                                modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
                             )
                         }
                     }
