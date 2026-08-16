@@ -8,6 +8,8 @@
   - Off by default. **Translate series info automatically** in Translation settings will translate library entries as you open them.
 - Another app on this device can now open a series directly by its tracker entry. If nothing is linked to that entry, a series you have read but never added to your library is still matched by title, so you land on the existing entry with its history rather than a fresh search.
 
+- Ratings and written reviews can now be set from Mihon's tracker sheet for MyMangaList, instead of only in the tracker app itself. A rating uses half-point steps; a review is free text and can be cleared from here.
+
 ### Changed
 
 - The MyMangaList tracker moved to internal id **99** to stop colliding with a tracker added upstream. Existing tracked series and your sign-in are migrated automatically. Anything integrating with this fork by tracker id needs to use 99.
