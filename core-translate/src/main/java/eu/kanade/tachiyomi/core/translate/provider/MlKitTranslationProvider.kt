@@ -29,6 +29,14 @@ class MlKitTranslationProvider : TranslationProvider {
     override val supportedSources: List<String> = listOf("ja", "ko", "zh")
     override val autoDownloads: Boolean = true
 
+    /**
+     * ML Kit translates a whole string in one pass with no output-token budget to
+     * exhaust, so it doesn't need the conservative default. Keeping chunks large
+     * leaves paragraphs intact, which matters for quality: a paragraph split into
+     * small pieces is translated without the surrounding context and reads worse.
+     */
+    override val maxInputChars: Int = 1500
+
     private data class Entry(
         val translator: Translator,
         val state: MutableStateFlow<ModelState>,

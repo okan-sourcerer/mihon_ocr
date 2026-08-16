@@ -544,23 +544,12 @@ object TranslationEngine {
     }
 
     /**
-     * True if [text] contains at least one character from a source script we
-     * translate (Japanese kana, CJK ideographs, or Korean Hangul). Used to skip
-     * clusters that are already Latin/English so we don't re-render them over the
-     * page. Punctuation/number-only and pure-Latin blocks return false.
+     * True if [text] holds a source script we translate. Used to skip clusters
+     * that are already Latin/English so we don't re-render them over the page.
+     * See [SourceScript], which the series-info path shares.
      */
-    private fun containsSourceScript(text: String): Boolean = text.any { ch ->
-        when (ch.code) {
-            in 0x3040..0x30FF -> true // Hiragana + Katakana
-            in 0x3400..0x4DBF -> true // CJK Unified Ideographs Extension A
-            in 0x4E00..0x9FFF -> true // CJK Unified Ideographs
-            in 0xF900..0xFAFF -> true // CJK Compatibility Ideographs
-            in 0xAC00..0xD7A3 -> true // Hangul syllables
-            in 0x1100..0x11FF -> true // Hangul Jamo
-            in 0x3130..0x318F -> true // Hangul Compatibility Jamo
-            else -> false
-        }
-    }
+    private fun containsSourceScript(text: String): Boolean =
+        SourceScript.containsSourceScript(text)
 
     private const val TAG = "TranslationEngine"
     private const val MASK_INFLATE_RATIO = 0.12f

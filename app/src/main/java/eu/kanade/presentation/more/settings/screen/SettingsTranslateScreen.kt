@@ -105,6 +105,12 @@ object SettingsTranslateScreen : SearchableSettings {
             },
         )
 
+        val autoTranslateInfo = Preference.PreferenceItem.SwitchPreference(
+            preference = readerPref.translateInfoAuto,
+            title = stringResource(MR.strings.translate_pref_info_auto),
+            subtitle = stringResource(MR.strings.translate_pref_info_auto_summary),
+        )
+
         val providerGroups = providers.map { provider ->
             val hint = providerHint(provider.id)
             val items = buildList<Preference.PreferenceItem<out Any, out Any>> {
@@ -169,7 +175,7 @@ object SettingsTranslateScreen : SearchableSettings {
                 )
             }
 
-        return listOf(activeModel, detector, recognizer, keepHonorifics) +
+        return listOf(activeModel, detector, recognizer, keepHonorifics, autoTranslateInfo) +
             detectorGroups + recognizerGroups + providerGroups
     }
 

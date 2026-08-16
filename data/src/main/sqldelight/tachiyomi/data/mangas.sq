@@ -30,7 +30,12 @@ CREATE TABLE mangas(
     version INTEGER NOT NULL DEFAULT 0,
     is_syncing INTEGER NOT NULL DEFAULT 0,
     notes TEXT NOT NULL DEFAULT "",
-    memo BLOB AS JsonObject NOT NULL DEFAULT '{}'
+    memo BLOB AS JsonObject NOT NULL DEFAULT '{}',
+    translated_title TEXT,
+    translated_description TEXT,
+    translation_title_hash TEXT,
+    translation_description_hash TEXT,
+    translation_config TEXT
 );
 
 CREATE INDEX library_favorite_index ON mangas(favorite) WHERE favorite = 1;
@@ -225,6 +230,18 @@ UPDATE mangas SET
     is_syncing = coalesce(:isSyncing, is_syncing),
     notes = coalesce(:notes, notes),
     memo = coalesce(:memo, memo)
+WHERE _id = :mangaId;
+
+-- Assigns all translation columns unconditionally (no coalesce) so passing NULLs
+-- clears a stored translation. Translations are written only here, by the
+-- translate-info interactor.
+updateTranslation:
+UPDATE mangas SET
+    translated_title = :translatedTitle,
+    translated_description = :translatedDescription,
+    translation_title_hash = :titleHash,
+    translation_description_hash = :descriptionHash,
+    translation_config = :config
 WHERE _id = :mangaId;
 
 insertNetworkManga {

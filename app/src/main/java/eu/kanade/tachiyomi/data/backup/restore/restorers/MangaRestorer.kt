@@ -72,6 +72,20 @@ class MangaRestorer(
                 restoreExistingManga(manga, dbManga)
             }
 
+            // Neither the insert nor the update query carries translation columns,
+            // so restore them here. Only fill a gap — never overwrite a local
+            // translation, which may be newer than the one in the backup.
+            manga.translation?.takeIf { dbManga?.translation == null }?.let { translation ->
+                database.mangasQueries.updateTranslation(
+                    translatedTitle = translation.title,
+                    translatedDescription = translation.description,
+                    titleHash = translation.titleHash,
+                    descriptionHash = translation.descriptionHash,
+                    config = translation.config,
+                    mangaId = restoredManga.id,
+                )
+            }
+
             restoreMangaDetails(
                 manga = restoredManga,
                 chapters = backupManga.chapters,

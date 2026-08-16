@@ -35,4 +35,8 @@ dependencies {
     // binaries and fails to load its JNI on Android — see git history.
     // Model download
     implementation(libs.okhttp.core)
+
+    testImplementation(libs.bundles.test)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }

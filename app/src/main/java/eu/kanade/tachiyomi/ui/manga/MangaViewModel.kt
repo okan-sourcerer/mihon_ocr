@@ -19,6 +19,7 @@ import eu.kanade.domain.chapter.interactor.GetAvailableScanlators
 import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
 import eu.kanade.domain.manga.interactor.SetExcludedScanlators
+import eu.kanade.domain.manga.interactor.TranslateMangaInfo
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.chaptersFiltered
 import eu.kanade.domain.manga.model.downloadedFilter
@@ -71,6 +72,7 @@ import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.model.NoChaptersException
 import tachiyomi.domain.chapter.service.calculateChapterGap
 import tachiyomi.domain.chapter.service.getChapterSort
+import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetDuplicateLibraryManga
 import tachiyomi.domain.manga.interactor.GetMangaWithChapters
@@ -93,7 +95,7 @@ class MangaViewModel(
     private val isFromSource: Boolean,
     private val libraryPreferences: LibraryPreferences = Injekt.get(),
     trackPreferences: TrackPreferences = Injekt.get(),
-    readerPreferences: ReaderPreferences = Injekt.get(),
+    private val readerPreferences: ReaderPreferences = Injekt.get(),
     private val trackerManager: TrackerManager = Injekt.get(),
     private val trackChapter: TrackChapter = Injekt.get(),
     private val downloadManager: DownloadManager = Injekt.get(),
@@ -115,6 +117,8 @@ class MangaViewModel(
     private val mangaRepository: MangaRepository = Injekt.get(),
     private val filterChaptersForDownload: FilterChaptersForDownload = Injekt.get(),
     private val updateMangaFromRemote: UpdateMangaFromRemote = Injekt.get(),
+    private val translateMangaInfo: TranslateMangaInfo = Injekt.get(),
+    private val getHistory: GetHistory = Injekt.get(),
     val snackbarHostState: SnackbarHostState = SnackbarHostState(),
 ) : StateViewModel<MangaViewModel.State>(State.Loading) {
 
@@ -193,6 +197,24 @@ class MangaViewModel(
                 }
         }
 
+        // Deliberately a separate collector rather than part of the combine above:
+        // that one also re-emits on every download-cache and queue change, and
+        // these two derivations are costly enough (a history query and a script
+        // scan of the description) that running them per download tick is wasteful.
+        viewModelScope.launchIO {
+            getMangaAndChapters.subscribe(mangaId, applyScanlatorFilter = true)
+                .distinctUntilChanged()
+                .collectLatest { (manga, chapters) ->
+                    val lastRead = getLastRead(chapters)
+                    updateSuccessState {
+                        it.copy(
+                            lastRead = lastRead,
+                            canTranslateInfo = translateMangaInfo.canTranslate(manga, it.source.lang),
+                        )
+                    }
+                }
+        }
+
         viewModelScope.launchIO {
             getExcludedScanlators.subscribe(mangaId)
                 .distinctUntilChanged()
@@ -226,12 +248,13 @@ class MangaViewModel(
 
             val needRefreshInfo = !manga.initialized
             val needRefreshChapter = chapters.isEmpty()
+            val source = Injekt.get<SourceManager>().getOrStub(manga.source)
 
             // Show what we have earlier
             mutableState.update {
                 State.Success(
                     manga = manga,
-                    source = Injekt.get<SourceManager>().getOrStub(manga.source),
+                    source = source,
                     isFromSource = isFromSource,
                     chapters = chapters,
                     availableScanlators = getAvailableScanlators.await(mangaId),
@@ -239,11 +262,18 @@ class MangaViewModel(
                     isRefreshingData = needRefreshInfo || needRefreshChapter,
                     dialog = null,
                     hideMissingChapters = libraryPreferences.hideMissingChapters.get(),
+                    // Seeded here as well as in the collector above: that collector
+                    // starts before this state exists, so its first emission is
+                    // dropped and would otherwise never be recomputed.
+                    lastRead = getLastRead(chapters.map { it.chapter }),
+                    canTranslateInfo = translateMangaInfo.canTranslate(manga, source.lang),
                 )
             }
 
             // Start observe tracking since it only needs mangaId
             observeTrackers()
+
+            autoTranslateInfoIfEnabled(manga)
 
             // Fetch info-chapters when needed
             if ((needRefreshInfo || needRefreshChapter) && viewModelScope.isActive) {
@@ -1075,6 +1105,9 @@ class MangaViewModel(
         data object SettingsSheet : Dialog
         data object TrackSheet : Dialog
         data object FullCover : Dialog
+
+        /** Confirms translating the series info, and carries the accuracy caveat. */
+        data object TranslateInfo : Dialog
     }
 
     fun dismissDialog() {
@@ -1102,11 +1135,101 @@ class MangaViewModel(
         updateSuccessState { it.copy(dialog = Dialog.Migrate(target = manga, current = duplicate)) }
     }
 
+    /**
+     * Most recent read across [chapters], or null if the series was never read.
+     *
+     * Read timestamps live in the history table rather than on the chapter, so
+     * this joins the two — which also means the chapter may be missing (deleted
+     * or filtered out by scanlator), in which case there's nothing to show.
+     */
+    private suspend fun getLastRead(chapters: List<Chapter>): LastRead? {
+        val latest = getHistory.await(mangaId)
+            .filter { it.readAt != null }
+            .maxByOrNull { it.readAt!!.time }
+            ?: return null
+        val chapter = chapters.find { it.id == latest.chapterId } ?: return null
+        return LastRead(
+            chapterName = chapter.name,
+            readAtMillis = latest.readAt!!.time,
+        )
+    }
+
+    // Series info translation - start
+
+    fun showTranslateInfoDialog() {
+        updateSuccessState { it.copy(dialog = Dialog.TranslateInfo) }
+    }
+
+    /**
+     * Translate the title/description. [force] re-translates even when a fresh
+     * cached translation exists, for the explicit user-triggered path.
+     */
+    fun translateInfo(force: Boolean = true) {
+        val state = successState ?: return
+        if (state.isTranslatingInfo) return
+        updateSuccessState { it.copy(dialog = null, isTranslatingInfo = true) }
+        viewModelScope.launchIO {
+            val result = translateMangaInfo.await(
+                manga = state.manga,
+                sourceHint = state.source.lang,
+                force = force,
+            )
+            updateSuccessState { it.copy(isTranslatingInfo = false) }
+            when (result) {
+                is TranslateMangaInfo.Result.NotTranslatable -> {
+                    snackbarHostState.showSnackbar(
+                        context.stringResource(MR.strings.translate_info_nothing_to_translate),
+                    )
+                }
+                is TranslateMangaInfo.Result.ModelRequired -> {
+                    snackbarHostState.showSnackbar(
+                        context.stringResource(MR.strings.translate_model_missing, result.sourceLang),
+                    )
+                }
+                is TranslateMangaInfo.Result.Failed -> {
+                    snackbarHostState.showSnackbar(
+                        context.stringResource(MR.strings.translate_info_failed),
+                    )
+                }
+                // The stored translation arrives through the manga flow.
+                is TranslateMangaInfo.Result.Success -> Unit
+            }
+        }
+    }
+
+    fun removeInfoTranslation() {
+        viewModelScope.launchIO {
+            translateMangaInfo.clear(mangaId)
+        }
+    }
+
+    /**
+     * Translates on open when the user has opted into auto mode. Restricted to
+     * library entries so browsing a source doesn't spin up models for every
+     * series tapped, and skipped when a fresh translation is already cached.
+     */
+    private fun autoTranslateInfoIfEnabled(manga: Manga) {
+        if (!readerPreferences.translateInfoAuto.get()) return
+        if (!manga.favorite) return
+        val cached = manga.translation
+        if (cached != null && !cached.isEmpty && !translateMangaInfo.isStale(manga)) return
+        translateInfo(force = false)
+    }
+
+    // Series info translation - end
+
     fun setExcludedScanlators(excludedScanlators: Set<String>) {
         viewModelScope.launchIO {
             setExcludedScanlators.await(mangaId, excludedScanlators)
         }
     }
+
+    /** When the series was last read, and which chapter it was. */
+    @Immutable
+    data class LastRead(
+        val chapterName: String,
+        val readAtMillis: Long,
+    )
 
     sealed interface State {
         @Immutable
@@ -1126,6 +1249,13 @@ class MangaViewModel(
             val dialog: Dialog? = null,
             val hasPromptedToAddBefore: Boolean = false,
             val hideMissingChapters: Boolean = false,
+            val isTranslatingInfo: Boolean = false,
+            val lastRead: LastRead? = null,
+            /**
+             * Precomputed rather than derived in the UI: deciding this scans the
+             * title and description for CJK, which must not run per recomposition.
+             */
+            val canTranslateInfo: Boolean = false,
         ) : State {
             val processedChapters by lazy {
                 chapters.applyFilters(manga).toList()

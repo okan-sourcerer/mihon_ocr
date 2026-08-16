@@ -38,6 +38,19 @@ interface TranslationProvider {
     val supportedSources: List<String>
 
     /**
+     * Largest chunk of text, in characters, that should be handed to
+     * [translate] in one call. Used by [TextChunker] when splitting long input
+     * such as a series description.
+     *
+     * Bigger is better for quality — the model sees more context — so this
+     * should be as large as the implementation genuinely tolerates. The default
+     * is sized for the ONNX-backed providers, whose decode loop stops after a
+     * fixed number of output tokens: feeding them more than they can express in
+     * that budget truncates the result mid-sentence.
+     */
+    val maxInputChars: Int get() = TextChunker.DEFAULT_MAX_CHARS
+
+    /**
      * Observable state for a specific source→target pair. The UI binds to
      * this to render download progress and "Ready" / "Not installed" states.
      */

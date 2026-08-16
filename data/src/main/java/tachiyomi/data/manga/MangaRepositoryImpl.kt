@@ -15,6 +15,7 @@ import tachiyomi.data.subscribeToOne
 import tachiyomi.data.subscribeToOneOrNull
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaTranslation
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.repository.MangaRepository
@@ -119,6 +120,17 @@ class MangaRepositoryImpl(
             logcat(LogPriority.ERROR, e)
             false
         }
+    }
+
+    override suspend fun updateTranslation(mangaId: Long, translation: MangaTranslation?) {
+        database.mangasQueries.updateTranslation(
+            translatedTitle = translation?.title,
+            translatedDescription = translation?.description,
+            titleHash = translation?.titleHash,
+            descriptionHash = translation?.descriptionHash,
+            config = translation?.config,
+            mangaId = mangaId,
+        )
     }
 
     override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean {

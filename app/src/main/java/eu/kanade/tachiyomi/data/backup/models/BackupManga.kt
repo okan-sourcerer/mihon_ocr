@@ -6,6 +6,7 @@ import kotlinx.serialization.protobuf.ProtoNumber
 import mihon.core.common.extensions.JsonObjectEmptyBytes
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaTranslation
 
 @Suppress("DEPRECATION")
 @Serializable
@@ -46,6 +47,9 @@ class BackupManga(
     @ProtoNumber(110) var notes: String = "",
     @ProtoNumber(111) var initialized: Boolean = false,
     @ProtoNumber(112) var memo: ByteArray = JsonObjectEmptyBytes,
+    // Fork-specific fields start at 900 so they can never collide with a field
+    // upstream adds next (upstream's own numbering runs contiguously from 100).
+    @ProtoNumber(900) var translation: BackupMangaTranslation? = null,
 ) {
     fun getMangaImpl(): Manga {
         return Manga.create().copy(
@@ -69,6 +73,38 @@ class BackupManga(
             notes = this@BackupManga.notes,
             initialized = this@BackupManga.initialized,
             memo = MemoColumnAdapter.decode(this@BackupManga.memo),
+            translation = this@BackupManga.translation?.toDomain(),
+        )
+    }
+}
+
+/**
+ * Backed-up machine translation of a series' title/description. Derived data, but
+ * worth preserving so a restore doesn't force every series to be re-translated.
+ */
+@Serializable
+class BackupMangaTranslation(
+    @ProtoNumber(1) var title: String? = null,
+    @ProtoNumber(2) var description: String? = null,
+    @ProtoNumber(3) var titleHash: String? = null,
+    @ProtoNumber(4) var descriptionHash: String? = null,
+    @ProtoNumber(5) var config: String? = null,
+) {
+    fun toDomain(): MangaTranslation? = MangaTranslation.from(
+        title = title,
+        description = description,
+        titleHash = titleHash,
+        descriptionHash = descriptionHash,
+        config = config,
+    )
+
+    companion object {
+        fun from(translation: MangaTranslation): BackupMangaTranslation = BackupMangaTranslation(
+            title = translation.title,
+            description = translation.description,
+            titleHash = translation.titleHash,
+            descriptionHash = translation.descriptionHash,
+            config = translation.config,
         )
     }
 }

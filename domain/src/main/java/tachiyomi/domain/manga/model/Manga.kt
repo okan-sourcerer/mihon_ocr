@@ -42,6 +42,8 @@ data class Manga(
     val version: Long,
     val notes: String,
     val memo: JsonObject,
+    /** Cached machine translation of [title]/[description]; null if never translated. */
+    val translation: MangaTranslation? = null,
 ) : JavaSerializable {
 
     val expectedNextUpdate: Instant?

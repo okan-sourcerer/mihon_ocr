@@ -37,10 +37,12 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -48,6 +50,9 @@ import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -88,6 +93,7 @@ import com.mikepenz.markdown.model.markdownAnnotatorConfig
 import com.mikepenz.markdown.utils.getUnescapedTextInNode
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.components.DropdownMenu
+import eu.kanade.presentation.components.relativeDateText
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.system.copyToClipboard
@@ -248,6 +254,7 @@ fun MangaActionRow(
 fun ExpandableMangaDescription(
     defaultExpandState: Boolean,
     description: String?,
+    translatedDescription: String?,
     tagsProvider: () -> List<String>?,
     notes: String,
     onTagSearch: (String) -> Unit,
@@ -259,8 +266,26 @@ fun ExpandableMangaDescription(
         val (expanded, onExpanded) = rememberSaveable {
             mutableStateOf(defaultExpandState)
         }
+        // Unlike the title, a description is far too long to show twice, so the
+        // two versions are swapped rather than stacked. Defaults to the
+        // translation, since that's why the user asked for one.
+        var showTranslated by rememberSaveable(translatedDescription) {
+            mutableStateOf(translatedDescription != null)
+        }
+        val hasTranslation = !translatedDescription.isNullOrBlank()
+        val shown = if (hasTranslation && showTranslated) translatedDescription else description
         val desc =
-            description.takeIf { !it.isNullOrBlank() } ?: stringResource(MR.strings.description_placeholder)
+            shown.takeIf { !it.isNullOrBlank() } ?: stringResource(MR.strings.description_placeholder)
+
+        if (hasTranslation) {
+            DescriptionVersionToggle(
+                showTranslated = showTranslated,
+                onSelect = { showTranslated = it },
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .padding(horizontal = 16.dp),
+            )
+        }
 
         MangaSummary(
             description = desc,
@@ -367,6 +392,7 @@ private fun MangaAndSourceTitlesLarge(
         Spacer(modifier = Modifier.height(16.dp))
         MangaContentInfo(
             title = manga.title,
+            translatedTitle = manga.translation?.title,
             author = manga.author,
             artist = manga.artist,
             status = manga.status,
@@ -410,6 +436,7 @@ private fun MangaAndSourceTitlesSmall(
         ) {
             MangaContentInfo(
                 title = manga.title,
+                translatedTitle = manga.translation?.title,
                 author = manga.author,
                 artist = manga.artist,
                 status = manga.status,
@@ -421,9 +448,82 @@ private fun MangaAndSourceTitlesSmall(
     }
 }
 
+/**
+ * Shows when the series was last read and which chapter it was, so picking a
+ * long-running series back up doesn't mean scrolling hundreds of chapters or
+ * going to the History tab to find your place.
+ */
+@Composable
+fun MangaLastReadChip(
+    chapterName: String,
+    readAtMillis: Long,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .padding(horizontal = 16.dp)
+            .secondaryItemAlpha(),
+        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.History,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = stringResource(
+                MR.strings.manga_last_read_info,
+                chapterName,
+                relativeDateText(readAtMillis),
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Switches the description between the source text and its machine translation.
+ * Only shown when a translation exists.
+ */
+@Composable
+private fun DescriptionVersionToggle(
+    showTranslated: Boolean,
+    onSelect: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SingleChoiceSegmentedButtonRow(modifier = modifier) {
+        SegmentedButton(
+            selected = !showTranslated,
+            onClick = { onSelect(false) },
+            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+            label = {
+                Text(
+                    text = stringResource(MR.strings.translate_info_show_original),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            },
+        )
+        SegmentedButton(
+            selected = showTranslated,
+            onClick = { onSelect(true) },
+            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+            label = {
+                Text(
+                    text = stringResource(MR.strings.translate_info_show_translated),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            },
+        )
+    }
+}
+
 @Composable
 private fun ColumnScope.MangaContentInfo(
     title: String,
+    translatedTitle: String?,
     author: String?,
     artist: String?,
     status: Long,
@@ -449,6 +549,33 @@ private fun ColumnScope.MangaContentInfo(
         ),
         textAlign = textAlign,
     )
+
+    // Machine-translated title as a secondary line: the original above stays the
+    // series' identity (and keeps the copy/search actions), while this reads like
+    // the author/artist lines below it.
+    if (!translatedTitle.isNullOrBlank()) {
+        Spacer(modifier = Modifier.height(2.dp))
+        Row(
+            modifier = Modifier.secondaryItemAlpha(),
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Translate,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = translatedTitle,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.clickableNoIndication(
+                    onLongClick = { context.copyToClipboard(translatedTitle, translatedTitle) },
+                    onClick = {},
+                ),
+                textAlign = textAlign,
+            )
+        }
+    }
 
     Spacer(modifier = Modifier.height(2.dp))
 

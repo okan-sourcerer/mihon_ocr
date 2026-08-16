@@ -37,6 +37,10 @@ fun MangaToolbar(
     onClickRefresh: () -> Unit,
     onClickMigrate: (() -> Unit)?,
     onClickEditNotes: () -> Unit,
+    /** Null when the series has no text the active provider can translate. */
+    onClickTranslateInfo: (() -> Unit)?,
+    /** Null unless a translation is currently stored. */
+    onClickRemoveTranslation: (() -> Unit)?,
 
     // For action mode
     actionModeCounter: Int,
@@ -146,6 +150,22 @@ fun MangaToolbar(
                             onClick = onClickEditNotes,
                         ),
                     )
+                    if (onClickTranslateInfo != null) {
+                        add(
+                            AppBar.OverflowAction(
+                                title = stringResource(MR.strings.translate_info_action),
+                                onClick = onClickTranslateInfo,
+                            ),
+                        )
+                    }
+                    if (onClickRemoveTranslation != null) {
+                        add(
+                            AppBar.OverflowAction(
+                                title = stringResource(MR.strings.translate_info_action_remove),
+                                onClick = onClickRemoveTranslation,
+                            ),
+                        )
+                    }
                 },
             )
         },

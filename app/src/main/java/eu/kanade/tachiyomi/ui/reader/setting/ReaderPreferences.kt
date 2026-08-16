@@ -77,6 +77,17 @@ class ReaderPreferences(
         preferenceStore.getBoolean("pref_translate_keep_honorifics", true)
 
     /**
+     * Translate a series' title/description automatically when its detail screen
+     * opens, instead of only on demand from the "Translate info" action.
+     *
+     * Defaults to off: translating on open costs model load time and memory on
+     * every series visited, which is too much for low-RAM devices. Auto mode
+     * applies to library entries only, never while browsing a source.
+     */
+    val translateInfoAuto: Preference<Boolean> =
+        preferenceStore.getBoolean("pref_translate_info_auto", false)
+
+    /**
      * Per-series OCR source language ("ja"/"ko"/"zh", or
      * [eu.kanade.tachiyomi.core.translate.TranslationEngine.SOURCE_AUTO]).
      * Lets the reader pin a language when CJK auto-detection guesses wrong.

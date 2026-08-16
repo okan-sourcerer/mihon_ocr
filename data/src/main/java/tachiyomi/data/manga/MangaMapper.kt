@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import kotlinx.serialization.json.JsonObject
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaTranslation
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 
 object MangaMapper {
@@ -35,6 +36,11 @@ object MangaMapper {
         isSyncing: Long,
         notes: String,
         memo: JsonObject,
+        translatedTitle: String?,
+        translatedDescription: String?,
+        translationTitleHash: String?,
+        translationDescriptionHash: String?,
+        translationConfig: String?,
     ): Manga = Manga(
         id = id,
         source = source,
@@ -61,6 +67,13 @@ object MangaMapper {
         version = version,
         notes = notes,
         memo = memo,
+        translation = MangaTranslation.from(
+            title = translatedTitle,
+            description = translatedDescription,
+            titleHash = translationTitleHash,
+            descriptionHash = translationDescriptionHash,
+            config = translationConfig,
+        ),
     )
 
     fun mapLibraryManga(
@@ -90,6 +103,11 @@ object MangaMapper {
         isSyncing: Long,
         notes: String,
         memo: JsonObject,
+        translatedTitle: String?,
+        translatedDescription: String?,
+        translationTitleHash: String?,
+        translationDescriptionHash: String?,
+        translationConfig: String?,
         totalCount: Long,
         readCount: Double,
         latestUpload: Long,
@@ -125,6 +143,11 @@ object MangaMapper {
             isSyncing,
             notes,
             memo,
+            translatedTitle,
+            translatedDescription,
+            translationTitleHash,
+            translationDescriptionHash,
+            translationConfig,
         ),
         categories = categories.split(",").map { it.toLong() },
         totalChapters = totalCount,
@@ -162,6 +185,11 @@ object MangaMapper {
         isSyncing: Long,
         notes: String,
         memo: JsonObject,
+        translatedTitle: String?,
+        translatedDescription: String?,
+        translationTitleHash: String?,
+        translationDescriptionHash: String?,
+        translationConfig: String?,
         totalCount: Long,
     ): MangaWithChapterCount = MangaWithChapterCount(
         manga = mapManga(
@@ -191,6 +219,11 @@ object MangaMapper {
             isSyncing,
             notes,
             memo,
+            translatedTitle,
+            translatedDescription,
+            translationTitleHash,
+            translationDescriptionHash,
+            translationConfig,
         ),
         chapterCount = totalCount,
     )
