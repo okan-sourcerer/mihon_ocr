@@ -48,6 +48,7 @@ class TrackerDeepLinkScreen(
             extras = CreationExtras {
                 set(TrackerDeepLinkViewModel.TRACKER_ID_KEY, trackerId)
                 set(TrackerDeepLinkViewModel.REMOTE_ID_KEY, remoteId)
+                set(TrackerDeepLinkViewModel.TITLE_KEY, fallbackQuery)
             },
         )
         val state by viewModel.state.collectAsState()

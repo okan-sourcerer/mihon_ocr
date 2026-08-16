@@ -100,6 +100,17 @@ getAllManga:
 SELECT *
 FROM mangas;
 
+-- Title match that deliberately does NOT filter on favorite, unlike
+-- getDuplicateLibraryManga. Used to resolve a deep link to an entry the user has
+-- read but never added to their library, which would otherwise fall through to a
+-- source search and lose the existing entry along with its history.
+-- Favorites sort first so a library entry wins over a stray browsing artifact.
+getMangaByTitle:
+SELECT *
+FROM mangas
+WHERE lower(title) = lower(:title)
+ORDER BY favorite DESC, last_modified_at DESC;
+
 getAllMangaSourceAndUrl:
 SELECT source, url
 FROM mangas;

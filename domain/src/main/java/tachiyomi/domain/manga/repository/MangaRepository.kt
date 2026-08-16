@@ -17,6 +17,12 @@ interface MangaRepository {
 
     fun getMangaByUrlAndSourceIdAsFlow(url: String, sourceId: Long): Flow<Manga?>
 
+    /**
+     * Entries whose title matches exactly, case-insensitively, including ones
+     * not in the library. Favorites come first.
+     */
+    suspend fun getMangaByTitle(title: String): List<Manga>
+
     suspend fun getFavorites(): List<Manga>
 
     suspend fun getReadMangaNotInLibrary(): List<Manga>

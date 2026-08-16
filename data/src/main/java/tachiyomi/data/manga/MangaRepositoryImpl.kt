@@ -122,6 +122,12 @@ class MangaRepositoryImpl(
         }
     }
 
+    override suspend fun getMangaByTitle(title: String): List<Manga> {
+        return database.mangasQueries
+            .getMangaByTitle(title, MangaMapper::mapManga)
+            .awaitAsList()
+    }
+
     override suspend fun updateTranslation(mangaId: Long, translation: MangaTranslation?) {
         database.mangasQueries.updateTranslation(
             translatedTitle = translation?.title,

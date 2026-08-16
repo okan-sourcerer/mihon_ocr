@@ -21,18 +21,21 @@ import uy.kohesive.injekt.api.get
 class TrackerDeepLinkViewModel(
     private val trackerId: Long,
     private val remoteId: Long,
+    private val title: String,
     private val getMangaByTrackerEntry: GetMangaByTrackerEntry = Injekt.get(),
 ) : StateViewModel<TrackerDeepLinkViewModel.State>(State.Loading) {
 
     companion object {
         val TRACKER_ID_KEY = CreationExtras.Key<Long>()
         val REMOTE_ID_KEY = CreationExtras.Key<Long>()
+        val TITLE_KEY = CreationExtras.Key<String>()
 
         val Factory = viewModelFactory {
             initializer {
                 TrackerDeepLinkViewModel(
                     trackerId = get(TRACKER_ID_KEY)!!,
                     remoteId = get(REMOTE_ID_KEY)!!,
+                    title = get(TITLE_KEY).orEmpty(),
                 )
             }
         }
@@ -40,7 +43,7 @@ class TrackerDeepLinkViewModel(
 
     init {
         viewModelScope.launchIO {
-            val manga = getMangaByTrackerEntry.await(trackerId, remoteId)
+            val manga = getMangaByTrackerEntry.await(trackerId, remoteId, title)
             mutableState.update { State.Result(manga) }
         }
     }

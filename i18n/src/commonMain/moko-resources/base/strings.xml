@@ -860,7 +860,7 @@
     <string name="translate_action_pick_language">Translation language…</string>
     <string name="manga_last_read_info">Last read %1$s · %2$s</string>
     <string name="track_deeplink_title">Open tracked series</string>
-    <string name="track_deeplink_not_found">No series in your library is tracked against this entry</string>
+    <string name="track_deeplink_not_found">No matching series found on this device</string>
     <string name="translate_pref_info_auto">Translate series info automatically</string>
     <string name="translate_pref_info_auto_summary">Translate the title and description when opening a library entry. Off by default — translating on open costs time and memory on every series you open.</string>
     <string name="translate_info_action">Translate info</string>

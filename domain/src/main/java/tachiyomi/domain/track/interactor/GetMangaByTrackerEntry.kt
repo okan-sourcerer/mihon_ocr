@@ -22,11 +22,20 @@ class GetMangaByTrackerEntry(
      * @param trackerId the tracker's own id, matching `Tracker.id` (and the
      * `sync_id` column) — e.g. 2 for AniList.
      * @param remoteId the series id on that tracker.
+     * @param title optional; when the tracker link resolves to nothing, entries
+     * with this exact title are returned instead.
      */
-    suspend fun await(trackerId: Long, remoteId: Long): List<Manga> {
-        return trackRepository.getMangaIdsByRemoteId(trackerId, remoteId)
+    suspend fun await(trackerId: Long, remoteId: Long, title: String? = null): List<Manga> {
+        val tracked = trackRepository.getMangaIdsByRemoteId(trackerId, remoteId)
             .mapNotNull { mangaId ->
                 runCatching { mangaRepository.getMangaById(mangaId) }.getOrNull()
             }
+        if (tracked.isNotEmpty() || title.isNullOrBlank()) return tracked
+
+        // Nothing is linked to the tracker entry, but the series may still exist
+        // locally — read once from a source and never added to the library, so
+        // never tracked. Matching on title keeps that entry (and its reading
+        // history) instead of sending the user to a fresh source search.
+        return mangaRepository.getMangaByTitle(title)
     }
 }
