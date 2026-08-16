@@ -21,6 +21,14 @@ class TrackerManager {
         const val KITSU = 3L
         const val KAVITA = 8L
         const val MANGABAKA = 11L
+
+        /**
+         * Fork-only tracker, kept far outside upstream's range (currently 1..12)
+         * so the two numbering schemes never collide. Migration 15 moved
+         * existing rows off the old id 10, which upstream assigns to Hikka.
+         * This is the `trackerId` external apps pass to `mihon://track`.
+         */
+        const val MY_MANGA_LIST = 99L
     }
 
     val myAnimeList = MyAnimeList(1L)
@@ -32,7 +40,7 @@ class TrackerManager {
     val mangaUpdates = MangaUpdates(7L)
     val kavita = Kavita(KAVITA)
     val suwayomi = Suwayomi(9L)
-    val myMangaList = MyMangaList(10L)
+    val myMangaList = MyMangaList(MY_MANGA_LIST)
     val hikka = Hikka(12L)
     val mangaBaka = MangaBaka(MANGABAKA)
 

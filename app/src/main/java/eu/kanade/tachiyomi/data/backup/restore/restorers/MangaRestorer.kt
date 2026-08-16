@@ -9,6 +9,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupChapter
 import eu.kanade.tachiyomi.data.backup.models.BackupHistory
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupTracking
+import eu.kanade.tachiyomi.data.track.TrackerManager
 import tachiyomi.data.Database
 import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.UpdateStrategyColumnAdapter
@@ -381,12 +382,28 @@ class MangaRestorer(
         }
     }
 
+    /**
+     * Applies the same tracker-id move as migration 15 to tracks coming out of a
+     * backup, which carry whatever id was current when the backup was taken.
+     *
+     * Unambiguous because no tracker in this fork claims 10 after the move, so a
+     * row with that id can only be a pre-move MyMangaList track. (A backup taken
+     * on stock upstream Mihon could hold Hikka at 10 and would be converted
+     * wrongly — accepted, as this fork does not use Hikka.)
+     */
+    private fun Track.withMigratedTrackerId(): Track =
+        if (trackerId == LEGACY_MY_MANGA_LIST_TRACKER_ID) {
+            copy(trackerId = TrackerManager.MY_MANGA_LIST)
+        } else {
+            this
+        }
+
     private suspend fun restoreTracking(manga: Manga, backupTracks: List<BackupTracking>) {
         val dbTrackByTrackerId = getTracks.await(manga.id).associateBy { it.trackerId }
 
         val (existingTracks, newTracks) = backupTracks
             .mapNotNull {
-                val track = it.getTrackImpl()
+                val track = it.getTrackImpl().withMigratedTrackerId()
                 val dbTrack = dbTrackByTrackerId[track.trackerId]
                     ?: // New track
                     return@mapNotNull track.copy(
@@ -451,5 +468,10 @@ class MangaRestorer(
         val toInsert = excludedScanlators.filter { it !in existingExcludedScanlators }
         if (toInsert.isEmpty()) return
         toInsert.forEach { database.excluded_scanlatorsQueries.insert(manga.id, it) }
+    }
+
+    private companion object {
+        /** MyMangaList's tracker id before migration 15 moved it to 99. */
+        const val LEGACY_MY_MANGA_LIST_TRACKER_ID = 10L
     }
 }
