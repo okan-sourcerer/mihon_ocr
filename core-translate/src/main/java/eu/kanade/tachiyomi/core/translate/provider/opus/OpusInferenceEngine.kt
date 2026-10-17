@@ -363,6 +363,14 @@ internal class OpusInferenceEngine private constructor(
             val sessOpts = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(4)
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+                // Inputs vary in shape run to run; the default arena grows to fit each
+                // one and never shrinks, which pushed a single page past 2 GB.
+                setCPUArenaAllocator(false)
+                setMemoryPatternOptimization(false)
+                // Pre-packing keeps a second, reordered copy of every weight matrix
+                // (faster matmuls); for ~400 MB of FP32 weights that copy alone
+                // costs as much as the model.
+                addConfigEntry("session.disable_prepacking", "1")
             }
             val encoder = env.createSession(
                 storage.fileFor(spec, storage.variant.encoderFile).absolutePath,

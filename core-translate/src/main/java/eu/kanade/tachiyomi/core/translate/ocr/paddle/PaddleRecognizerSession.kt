@@ -169,6 +169,10 @@ internal class PaddleRecognizerSession private constructor(
             val opts = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(4)
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+                // Inputs vary in shape run to run; the default arena grows to fit each
+                // one and never shrinks, which pushed a single page past 2 GB.
+                setCPUArenaAllocator(false)
+                setMemoryPatternOptimization(false)
             }
             val session = env.createSession(recPath, opts)
             val inputName = session.inputNames.first()
