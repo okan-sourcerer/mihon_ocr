@@ -15,6 +15,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.AttributeSet
 import android.util.Log
+import android.util.TypedValue
 import android.view.View
 import android.view.animation.LinearInterpolator
 import eu.kanade.tachiyomi.core.translate.TranslatedBlock
@@ -42,7 +43,8 @@ class TranslationOverlayView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     private data class RenderItem(
-        val sourceRect: Rect, // text-render target, source coords
+        val sourceRect: Rect, // the block's box as the engine sent it (stitch matching key)
+        val textSourceRect: Rect, // text-render target, grown into free background
         var viewRect: RectF, // mapped text-render target
         val masks: List<MaskRegion>, // per-line masks (source coords + color)
         var maskViewRects: List<RectF>, // mapped per-line view rects
@@ -61,7 +63,15 @@ class TranslationOverlayView @JvmOverloads constructor(
         val patch: Bitmap?,
         val patchSourceRect: Rect,
         var patchViewRect: RectF,
-    )
+        // Typical original glyph size (source px), caps the translated text size
+        // so it tracks the page's own lettering and scales with zoom. 0 = unknown.
+        val glyphSourceSize: Float,
+    ) {
+        // Fitted layout, reused across frames until the box or text changes.
+        var layout: StaticLayout? = null
+        var layoutTextSize = 0f
+        var layoutKey: String? = null
+    }
 
     private data class MaskRegion(
         val sourceRect: Rect,
@@ -258,11 +268,7 @@ class TranslationOverlayView @JvmOverloads constructor(
         imageToViewMatrix: Matrix,
         idx: Int,
     ): RenderItem {
-        val rectF = RectF(block.boundingBox)
-        imageToViewMatrix.mapRect(rectF)
-        tlog("TranslateOverlay") {
-            "  block[$idx] src=${block.boundingBox.toShortString()} → view=${rectF.toShortString()}"
-        }
+        tlog("TranslateOverlay") { "  block[$idx] src=${block.boundingBox.toShortString()}" }
 
         // Hole rects = the per-line text boxes, slightly dilated so glyph
         // anti-aliasing fringe outside the tight ML Kit box also gets covered.
@@ -298,8 +304,23 @@ class TranslationOverlayView @JvmOverloads constructor(
         // there's no reliable ink estimate or it'd be too low-contrast on the bg.
         val textColor = chooseTextColor(bgColor, inpaint?.inkColor)
 
+        // The engine's box hugs the source ink, but English needs more room than
+        // CJK. Grow it into the surrounding free background (the bubble interior)
+        // so the text isn't shrunk to fit. Rotated and stitched blocks keep their
+        // box: the rotation pivots on it and stitched halves must meet at the seam.
+        val textRect = if (block.angle == 0f && block.verticalAlign == VerticalAlign.CENTER) {
+            growIntoBackground(sourceBitmap, block.boundingBox, bgColor)
+        } else {
+            Rect(block.boundingBox)
+        }
+        val rectF = RectF(textRect).also { imageToViewMatrix.mapRect(it) }
+        tlog("TranslateOverlay") {
+            "  block[$idx] text=${textRect.toShortString()} → view=${rectF.toShortString()}"
+        }
+
         return RenderItem(
             sourceRect = block.boundingBox,
+            textSourceRect = textRect,
             viewRect = rectF,
             masks = masks,
             maskViewRects = maskViewRects,
@@ -310,7 +331,74 @@ class TranslationOverlayView @JvmOverloads constructor(
             patch = patch,
             patchSourceRect = region,
             patchViewRect = RectF(region).also { imageToViewMatrix.mapRect(it) },
+            glyphSourceSize = block.maskRects
+                .map { min(it.width(), it.height()).toFloat() }
+                .sorted()
+                .let { if (it.isEmpty()) 0f else it[it.size / 2] },
         )
+    }
+
+    /**
+     * Expand [rect] side by side in [GROW_STEP_FRACTION] steps while the newly
+     * covered strip is still mostly background ([bgColor]-like), stopping at the
+     * bubble outline, art, or [TEXT_GROW_MAX]× the original size. Bubble-agnostic
+     * like the masking: it never asks what shape the bubble is, only whether the
+     * pixels next to the text are free.
+     */
+    private fun growIntoBackground(bitmap: Bitmap, rect: Rect, bgColor: Int): Rect {
+        val bgLum = luminance255(bgColor)
+        val maxGrowX = (rect.width() * (TEXT_GROW_MAX - 1f) / 2f).toInt()
+        val maxGrowY = (rect.height() * (TEXT_GROW_MAX - 1f) / 2f).toInt()
+        val step = (min(rect.width(), rect.height()) * GROW_STEP_FRACTION).toInt().coerceAtLeast(2)
+        val out = Rect(rect)
+        var growL = true
+        var growT = true
+        var growR = true
+        var growB = true
+        while (growL || growT || growR || growB) {
+            if (growL) {
+                val nl = out.left - step
+                growL = nl >= 0 && rect.left - nl <= maxGrowX &&
+                    isBackgroundStrip(bitmap, nl, out.top, out.left, out.bottom, bgLum)
+                if (growL) out.left = nl
+            }
+            if (growR) {
+                val nr = out.right + step
+                growR = nr <= bitmap.width && nr - rect.right <= maxGrowX &&
+                    isBackgroundStrip(bitmap, out.right, out.top, nr, out.bottom, bgLum)
+                if (growR) out.right = nr
+            }
+            if (growT) {
+                val nt = out.top - step
+                growT = nt >= 0 && rect.top - nt <= maxGrowY &&
+                    isBackgroundStrip(bitmap, out.left, nt, out.right, out.top, bgLum)
+                if (growT) out.top = nt
+            }
+            if (growB) {
+                val nb = out.bottom + step
+                growB = nb <= bitmap.height && nb - rect.bottom <= maxGrowY &&
+                    isBackgroundStrip(bitmap, out.left, out.bottom, out.right, nb, bgLum)
+                if (growB) out.bottom = nb
+            }
+        }
+        return out
+    }
+
+    /** True if nearly all sampled pixels of the strip match the background luminance. */
+    private fun isBackgroundStrip(bitmap: Bitmap, left: Int, top: Int, right: Int, bottom: Int, bgLum: Int): Boolean {
+        var total = 0
+        var matching = 0
+        var y = top
+        while (y < bottom) {
+            var x = left
+            while (x < right) {
+                total++
+                if (kotlin.math.abs(luminance255(bitmap.getPixel(x, y)) - bgLum) <= GROW_LUMA_TOLERANCE) matching++
+                x += GROW_SAMPLE_STRIDE
+            }
+            y += GROW_SAMPLE_STRIDE
+        }
+        return total > 0 && matching >= total * GROW_MIN_BACKGROUND_FRAC
     }
 
     /**
@@ -321,7 +409,7 @@ class TranslationOverlayView @JvmOverloads constructor(
     fun setMatrix(imageToViewMatrix: Matrix) {
         if (items.isEmpty()) return
         for (item in items) {
-            val rectF = RectF(item.sourceRect)
+            val rectF = RectF(item.textSourceRect)
             imageToViewMatrix.mapRect(rectF)
             item.viewRect = rectF
             item.maskViewRects = item.masks.map { mask ->
@@ -466,31 +554,28 @@ class TranslationOverlayView @JvmOverloads constructor(
         // outline stroke below is applied only when drawing).
         textPaint.style = Paint.Style.FILL
 
-        val maxSize = min(height.toFloat(), 64f * resources.displayMetrics.density / 2f)
-        val minSize = 8f
-        var lo = minSize
-        var hi = maxSize
-        var bestLayout: StaticLayout? = null
-
-        while (hi - lo > 0.5f) {
-            val mid = (lo + hi) / 2f
-            textPaint.textSize = mid
-            val layout = buildLayout(item.text, width)
-            // Fit vertically AND horizontally. StaticLayout wraps to `width`,
-            // but a word longer than `width` can't be broken — that line draws
-            // past the box edge (and center-aligned, out both sides). Reject any
-            // size where a line's real width overflows, not just over-tall ones.
-            if (layout.height <= height && layoutFitsWidth(layout, width)) {
-                bestLayout = layout
-                lo = mid
-            } else {
-                hi = mid
-            }
+        // Cap at the original lettering's size (mapped to view space, so it grows
+        // with zoom); fall back to a fixed cap when the glyph size is unknown.
+        val viewScale = item.viewRect.height() / item.textSourceRect.height().coerceAtLeast(1)
+        val glyphCap = if (item.glyphSourceSize > 0f) {
+            item.glyphSourceSize * viewScale * MAX_TEXT_TO_GLYPH
+        } else {
+            FALLBACK_MAX_TEXT_DP * resources.displayMetrics.density
         }
+        val minSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, MIN_TEXT_SP, resources.displayMetrics)
+        val maxSize = min(height.toFloat(), glyphCap).coerceAtLeast(minSize)
 
-        val layout = bestLayout ?: run {
-            textPaint.textSize = minSize
-            buildLayout(item.text, width)
+        val key = "$width:$height:${maxSize.toInt()}:${item.text}"
+        val cached = item.layout
+        val layout = if (cached != null && item.layoutKey == key) {
+            textPaint.textSize = item.layoutTextSize
+            cached
+        } else {
+            fitLayout(item.text, width, height, minSize, maxSize).also {
+                item.layout = it
+                item.layoutTextSize = textPaint.textSize
+                item.layoutKey = key
+            }
         }
 
         val xOffset = item.viewRect.left
@@ -519,6 +604,36 @@ class TranslationOverlayView @JvmOverloads constructor(
         textPaint.color = item.textColor
         layout.draw(canvas)
         canvas.restore()
+    }
+
+    /**
+     * Largest text size in [minSize]..[maxSize] whose layout fits [width]×[height]
+     * (binary search). Leaves [textPaint] at the chosen size. If even [minSize]
+     * doesn't fit, the min-size layout is returned and may overflow the box.
+     */
+    private fun fitLayout(text: String, width: Int, height: Int, minSize: Float, maxSize: Float): StaticLayout {
+        var lo = minSize
+        var hi = maxSize
+        var best: StaticLayout? = null
+        var bestSize = minSize
+        while (hi - lo > 0.5f) {
+            val mid = (lo + hi) / 2f
+            textPaint.textSize = mid
+            val layout = buildLayout(text, width)
+            // Fit vertically AND horizontally. StaticLayout wraps to `width`,
+            // but a word longer than `width` can't be broken — that line draws
+            // past the box edge (and center-aligned, out both sides). Reject any
+            // size where a line's real width overflows, not just over-tall ones.
+            if (layout.height <= height && layoutFitsWidth(layout, width)) {
+                best = layout
+                bestSize = mid
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        textPaint.textSize = bestSize
+        return best ?: buildLayout(text, width)
     }
 
     /** A light halo for dark text, dark halo for light text. */
@@ -1038,5 +1153,17 @@ class TranslationOverlayView @JvmOverloads constructor(
         // Cyan outlines around each detected line bbox — for confirming ML Kit
         // sees all the text and lines aren't being merged/missed wrongly.
         private const val DEBUG_DETECTED_BOXES = false
+
+        // Text-box growth into free bubble background (see growIntoBackground).
+        private const val TEXT_GROW_MAX = 1.6f // max size per dimension vs. the ink box
+        private const val GROW_STEP_FRACTION = 0.15f // step, × the box's short side
+        private const val GROW_SAMPLE_STRIDE = 2
+        private const val GROW_LUMA_TOLERANCE = 40
+        private const val GROW_MIN_BACKGROUND_FRAC = 0.92f
+
+        // Translated text size bounds.
+        private const val MIN_TEXT_SP = 9f
+        private const val MAX_TEXT_TO_GLYPH = 0.9f // × the original glyph size
+        private const val FALLBACK_MAX_TEXT_DP = 32f
     }
 }

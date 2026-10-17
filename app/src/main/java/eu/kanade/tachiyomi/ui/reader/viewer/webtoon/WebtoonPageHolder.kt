@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.webtoon
 
 import android.content.res.Resources
-import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.PointF
 import android.view.LayoutInflater
@@ -20,6 +19,7 @@ import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.overlay.TranslationOverlayView
+import eu.kanade.tachiyomi.ui.reader.overlay.decodeOcrBitmap
 import eu.kanade.tachiyomi.ui.reader.overlay.tlog
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
@@ -97,6 +97,10 @@ class WebtoonPageHolder(
      */
     private var translatedFor: ReaderPage? = null
 
+    /** Size of the bitmap OCR ran on; overlay boxes are in its coordinates. */
+    private var ocrBitmapWidth = 0
+    private var ocrBitmapHeight = 0
+
     /**
      * OCR result waiting for a usable source→view matrix. OCR can finish while
      * the SSIV is still being laid out (chapter transitions / first page),
@@ -107,9 +111,6 @@ class WebtoonPageHolder(
      */
     private var pendingBlocks: List<eu.kanade.tachiyomi.core.translate.TranslatedBlock>? = null
     private var pendingBitmap: android.graphics.Bitmap? = null
-
-    /** Width of the bitmap OCR ran on, which the strip view's scale is measured against. */
-    private var ocrSourceWidth = 0
 
     /**
      * Re-pushes a fresh source→view matrix to the overlay whenever the SSIV
@@ -291,8 +292,15 @@ class WebtoonPageHolder(
 
                 // Decode off the main thread — webtoon pages are huge and a
                 // main-thread decode freezes the UI (badly so on emulators).
+                // OCR the same processed (split/rotated, border-cropped) image
+                // the frame shows, or the overlay lands in the wrong place.
+                // Only the subsampling view crops borders; strips are drawn uncropped
+                val cropBorders = viewer.config.imageCropBorders && frame.getSubsamplingView() != null
                 val bitmap = withContext(Dispatchers.IO) {
-                    runCatching { streamFn().use { BitmapFactory.decodeStream(it) } }.getOrNull()
+                    runCatching {
+                        val source = streamFn().use { process(Buffer().readFrom(it)) }
+                        decodeOcrBitmap(context, source, cropBorders)
+                    }.getOrNull()
                 } ?: return@launch
                 // Holder may have rebound during the (now suspending) decode.
                 if (page?.identityKey() != launchPageId) return@launch
@@ -344,7 +352,8 @@ class WebtoonPageHolder(
                 // layout listener + settle ticks below will push it when it is.
                 pendingBlocks = blocks
                 pendingBitmap = bitmap
-                ocrSourceWidth = bitmap.width
+                ocrBitmapWidth = bitmap.width
+                ocrBitmapHeight = bitmap.height
                 pageView.removeOnLayoutChangeListener(ssivLayoutListener)
                 pageView.addOnLayoutChangeListener(ssivLayoutListener)
                 scheduleMatrixSettle()
@@ -405,20 +414,25 @@ class WebtoonPageHolder(
     private fun computeSourceToViewMatrix(): Matrix? {
         frame.getSubsamplingView()?.let { return it.computeSourceToViewMatrix() }
         val strip = frame.getStripView() ?: return null
-        if (strip.width == 0 || strip.height == 0 || ocrSourceWidth <= 0) return null
-        val scale = strip.width.toFloat() / ocrSourceWidth
+        if (strip.width == 0 || strip.height == 0 || ocrBitmapWidth <= 0) return null
+        val scale = strip.width.toFloat() / ocrBitmapWidth
         return Matrix().apply {
             postScale(scale, scale)
             postTranslate(strip.left.toFloat(), strip.top.toFloat())
         }
     }
 
+    /**
+     * Map OCR-bitmap coordinates to view coordinates. Scales by the OCR bitmap's
+     * own size rather than the SSIV's source size: a long strip shown through
+     * Coil is decoded down-sampled to the view, while OCR runs at full size.
+     */
     private fun SubsamplingScaleImageView.computeSourceToViewMatrix(): Matrix? {
-        if (!isReady) return null
+        if (!isReady || ocrBitmapWidth <= 0 || ocrBitmapHeight <= 0) return null
         val origin = sourceToViewCoord(PointF(0f, 0f)) ?: return null
         val far = sourceToViewCoord(PointF(sWidth.toFloat(), sHeight.toFloat())) ?: return null
-        val sx = (far.x - origin.x) / sWidth
-        val sy = (far.y - origin.y) / sHeight
+        val sx = (far.x - origin.x) / ocrBitmapWidth
+        val sy = (far.y - origin.y) / ocrBitmapHeight
         return Matrix().apply {
             postScale(sx, sy)
             postTranslate(origin.x, origin.y)
