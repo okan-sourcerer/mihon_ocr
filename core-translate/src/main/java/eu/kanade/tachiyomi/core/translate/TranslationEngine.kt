@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -303,7 +304,18 @@ object TranslationEngine {
             }
         }
 
-        val clusters = clusterLines(lines)
+        // ML Kit also "reads" vertical text sideways, returning horizontal lines
+        // that cut across the columns (one glyph from each). Their text is
+        // garbage, but their boxes can hold ink no real line covers (a lone
+        // last-column glyph), so they stay on as erase-only masks.
+        val (crossReads, readLines) = lines.partition { it.isCrossReadOf(lines) }
+        if (crossReads.isNotEmpty()) {
+            tlog(TAG) {
+                "dropped ${crossReads.size} cross-read lines: ${crossReads.joinToString { "「${it.text}」" }}"
+            }
+        }
+
+        val clusters = clusterLines(readLines)
         tlog(TAG) { "clustered ${lines.size} lines → ${clusters.size} clusters" }
 
         coroutineScope {
@@ -353,7 +365,7 @@ object TranslationEngine {
                     // inflated to cover anti-aliased character edges. Inflate by
                     // the glyph size (the box's short side): a vertical column's
                     // height is its length, which over-erased bubble borders.
-                    val masks = sorted.map { line ->
+                    val masks = (sorted + crossReads.filter { Rect.intersects(it.box, rawBox) }).map { line ->
                         val inflate = (min(line.box.width(), line.box.height()) * MASK_INFLATE_RATIO)
                             .toInt()
                             .coerceAtLeast(MASK_INFLATE_MIN_PX)
@@ -432,6 +444,31 @@ object TranslationEngine {
             }
         }
 
+        // Two real clusters never overlap, but a mis-segmented bubble (ML Kit
+        // reading vertical text in sideways fragments) yields several that do;
+        // each would draw its own translation on top of the others. Fold
+        // clusters whose boxes overlap substantially into one, until stable.
+        var merged = true
+        while (merged) {
+            merged = false
+            val roots = lines.indices.map { find(it) }.distinct()
+            val boxes = roots.associateWith { r -> lines.filterIndexed { i, _ -> find(i) == r }.unionBox() }
+            loop@ for (a in roots.indices) {
+                for (b in a + 1 until roots.size) {
+                    val ba = boxes.getValue(roots[a])
+                    val bb = boxes.getValue(roots[b])
+                    val inter = Rect()
+                    if (!inter.setIntersect(ba, bb)) continue
+                    val smaller = min(ba.width() * ba.height(), bb.width() * bb.height())
+                    if (smaller > 0 && inter.width() * inter.height() >= CLUSTER_OVERLAP_MERGE * smaller) {
+                        union(roots[a], roots[b])
+                        merged = true
+                        break@loop
+                    }
+                }
+            }
+        }
+
         return lines
             .withIndex()
             .groupBy { (idx, _) -> find(idx) }
@@ -482,6 +519,24 @@ object TranslationEngine {
                     perpGap <= MAX_GAP_RATIO * smallerColumnWidth &&
                     parallelOverlap >= OVERLAP_RATIO * narrowerHeight
             }
+        }
+    }
+
+    /**
+     * True if this is a horizontal line laid across a column ML Kit explicitly
+     * read as vertical (|angle| ≥ 45°): it spans most of the column's width and
+     * sits inside its height. Real text lines never overlap each other like
+     * that. CTD lines carry no angle, so they are never treated as cross-reads.
+     */
+    private fun LineInfo.isCrossReadOf(all: List<LineInfo>): Boolean {
+        if (orientation != Orientation.HORIZONTAL || isOrientationAmbiguous) return false
+        if (abs(angle) >= CROSS_READ_ANGLE) return false
+        return all.any { v ->
+            v !== this &&
+                v.orientation == Orientation.VERTICAL &&
+                abs(v.angle) >= CROSS_READ_ANGLE &&
+                horizontalOverlap(box, v.box) >= CROSS_READ_SPAN * v.box.width() &&
+                verticalOverlap(box, v.box) >= CROSS_READ_SPAN * box.height()
         }
     }
 
@@ -570,6 +625,15 @@ object TranslationEngine {
     private const val TAG = "TranslationEngine"
     private const val MASK_INFLATE_RATIO = 0.12f
     private const val MASK_INFLATE_MIN_PX = 2
+
+    // Cross-read detection: the column must be read vertically by ML Kit
+    // (angle), and the sideways line must cover this fraction of its width
+    // while sitting this deep inside its height.
+    private const val CROSS_READ_ANGLE = 45f
+    private const val CROSS_READ_SPAN = 0.6f
+
+    // Clusters whose boxes overlap by this fraction of the smaller one are one bubble.
+    private const val CLUSTER_OVERLAP_MERGE = 0.3f
 
     // Max landscape-widen for a vertical bubble's render box (× its own width).
     // Higher = roomier English but more spill past a narrow bubble; lower =
