@@ -66,6 +66,11 @@ class OpusMtTranslationProvider internal constructor(
     /** Lazily-loaded inference engines, one per language pair. */
     private val engines = mutableMapOf<Pair<String, String>, OpusInferenceEngine>()
     private val engineMutex = Mutex()
+
+    // One decode at a time: the engine pipeline translates a page's bubbles in
+    // parallel, and concurrent runs on a ~400 MB FP32 session each allocate
+    // their own working memory — enough to get the app killed on 3–4 GB devices.
+    private val inferenceMutex = Mutex()
     private val ortEnv: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
 
     /** Must be called once at app startup with an application context. */
@@ -140,8 +145,10 @@ class OpusMtTranslationProvider internal constructor(
             error("OPUS model for $source→$target is not ready (state=$state)")
         }
         val engine = getOrLoadEngine(source, target)
-        return withContext(Dispatchers.Default) {
-            engine.translate(text)
+        return inferenceMutex.withLock {
+            withContext(Dispatchers.Default) {
+                engine.translate(text)
+            }
         }
     }
 

@@ -306,12 +306,20 @@ class TranslationOverlayView @JvmOverloads constructor(
 
         // The engine's box hugs the source ink, but English needs more room than
         // CJK. Grow it into the surrounding free background (the bubble interior)
-        // so the text isn't shrunk to fit. Rotated and stitched blocks keep their
-        // box: the rotation pivots on it and stitched halves must meet at the seam.
-        val textRect = if (block.angle == 0f && block.verticalAlign == VerticalAlign.CENTER) {
-            growIntoBackground(sourceBitmap, block.boundingBox, bgColor)
-        } else {
-            Rect(block.boundingBox)
+        // so the text isn't shrunk to fit. A vertical block grows from its real
+        // columns, mostly sideways: the engine's landscape-reshaped box ignores the
+        // bubble and spilled past narrow ones. Rotated and stitched blocks keep
+        // their box: the rotation pivots on it and stitched halves meet at the seam.
+        val textRect = when {
+            block.angle != 0f || block.verticalAlign != VerticalAlign.CENTER -> Rect(block.boundingBox)
+            block.isVertical && block.maskRects.isNotEmpty() -> growIntoBackground(
+                sourceBitmap,
+                unionOfRects(block.maskRects),
+                bgColor,
+                maxScaleX = VERTICAL_GROW_MAX_X,
+                maxScaleY = TEXT_GROW_MAX,
+            )
+            else -> growIntoBackground(sourceBitmap, block.boundingBox, bgColor)
         }
         val rectF = RectF(textRect).also { imageToViewMatrix.mapRect(it) }
         tlog("TranslateOverlay") {
@@ -341,14 +349,20 @@ class TranslationOverlayView @JvmOverloads constructor(
     /**
      * Expand [rect] side by side in [GROW_STEP_FRACTION] steps while the newly
      * covered strip is still mostly background ([bgColor]-like), stopping at the
-     * bubble outline, art, or [TEXT_GROW_MAX]× the original size. Bubble-agnostic
+     * bubble outline, art, or [maxScaleX]/[maxScaleY]× the original size. Bubble-agnostic
      * like the masking: it never asks what shape the bubble is, only whether the
      * pixels next to the text are free.
      */
-    private fun growIntoBackground(bitmap: Bitmap, rect: Rect, bgColor: Int): Rect {
+    private fun growIntoBackground(
+        bitmap: Bitmap,
+        rect: Rect,
+        bgColor: Int,
+        maxScaleX: Float = TEXT_GROW_MAX,
+        maxScaleY: Float = TEXT_GROW_MAX,
+    ): Rect {
         val bgLum = luminance255(bgColor)
-        val maxGrowX = (rect.width() * (TEXT_GROW_MAX - 1f) / 2f).toInt()
-        val maxGrowY = (rect.height() * (TEXT_GROW_MAX - 1f) / 2f).toInt()
+        val maxGrowX = (rect.width() * (maxScaleX - 1f) / 2f).toInt()
+        val maxGrowY = (rect.height() * (maxScaleY - 1f) / 2f).toInt()
         val step = (min(rect.width(), rect.height()) * GROW_STEP_FRACTION).toInt().coerceAtLeast(2)
         val out = Rect(rect)
         var growL = true
@@ -381,6 +395,12 @@ class TranslationOverlayView @JvmOverloads constructor(
                 if (growB) out.bottom = nb
             }
         }
+        // Step back from whatever stopped each grown side (the bubble outline or
+        // art) so the text doesn't touch it.
+        out.left = min(out.left + step, rect.left)
+        out.top = min(out.top + step, rect.top)
+        out.right = max(out.right - step, rect.right)
+        out.bottom = max(out.bottom - step, rect.bottom)
         return out
     }
 
@@ -640,10 +660,21 @@ class TranslationOverlayView @JvmOverloads constructor(
     private fun outlineColorFor(textColor: Int): Int =
         if (luminance(textColor) < 0.5) Color.WHITE else Color.BLACK
 
-    /** True if no line's rendered width exceeds [width] (i.e. nothing spills). */
+    /**
+     * True if no line's rendered width exceeds [width] (i.e. nothing spills) and
+     * no word was broken across lines — StaticLayout splits a word that can't fit
+     * ("character" / "s"); a smaller size that keeps it whole reads better.
+     */
     private fun layoutFitsWidth(layout: StaticLayout, width: Int): Boolean {
+        val text = layout.text
         for (i in 0 until layout.lineCount) {
             if (layout.getLineWidth(i) > width) return false
+            val end = layout.getLineEnd(i)
+            if (i < layout.lineCount - 1 && end in 1 until text.length &&
+                text[end - 1].isLetterOrDigit() && text[end].isLetterOrDigit()
+            ) {
+                return false
+            }
         }
         return true
     }
@@ -1156,10 +1187,13 @@ class TranslationOverlayView @JvmOverloads constructor(
 
         // Text-box growth into free bubble background (see growIntoBackground).
         private const val TEXT_GROW_MAX = 1.6f // max size per dimension vs. the ink box
+        private const val VERTICAL_GROW_MAX_X = 3f // vertical source: room to widen for English
         private const val GROW_STEP_FRACTION = 0.15f // step, × the box's short side
         private const val GROW_SAMPLE_STRIDE = 2
         private const val GROW_LUMA_TOLERANCE = 40
-        private const val GROW_MIN_BACKGROUND_FRAC = 0.92f
+
+        // Strict on purpose: an outline crossing a long strip is only a few % of it.
+        private const val GROW_MIN_BACKGROUND_FRAC = 0.985f
 
         // Translated text size bounds.
         private const val MIN_TEXT_SP = 9f
