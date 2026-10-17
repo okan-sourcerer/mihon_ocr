@@ -2,6 +2,8 @@ package eu.kanade.tachiyomi.core.translate.ocr
 
 import android.graphics.Rect
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /** Reading direction of a recognized text line. */
 internal enum class Orientation { HORIZONTAL, VERTICAL }
@@ -41,6 +43,20 @@ internal fun detectOrientation(box: Rect, angle: Float): Orientation {
         else -> Orientation.HORIZONTAL
     }
 }
+
+/**
+ * True for a near-square, unrotated line (typically 1–2 glyphs) whose box says
+ * nothing about reading direction. [detectOrientation] calls it horizontal, but
+ * it is just as often the short last column of a vertical bubble, so clustering
+ * lets it join a cluster of either orientation.
+ */
+internal val LineInfo.isOrientationAmbiguous: Boolean
+    get() {
+        if (abs(angle) >= HORIZONTAL_ANGLE_THRESHOLD) return false
+        val w = box.width().toFloat().coerceAtLeast(1f)
+        val h = box.height().toFloat().coerceAtLeast(1f)
+        return max(w, h) / min(w, h) < VERTICAL_ASPECT_RATIO
+    }
 
 private const val HORIZONTAL_ANGLE_THRESHOLD = 45f
 private const val VERTICAL_ASPECT_RATIO = 1.5f

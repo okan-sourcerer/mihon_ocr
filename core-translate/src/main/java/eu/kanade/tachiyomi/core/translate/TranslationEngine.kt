@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.core.translate.ocr.Orientation
 import eu.kanade.tachiyomi.core.translate.ocr.PaddleRecognizer
 import eu.kanade.tachiyomi.core.translate.ocr.RecognizerInfo
 import eu.kanade.tachiyomi.core.translate.ocr.TextRecognizer
+import eu.kanade.tachiyomi.core.translate.ocr.isOrientationAmbiguous
 import eu.kanade.tachiyomi.core.translate.provider.MlKitTranslationProvider
 import eu.kanade.tachiyomi.core.translate.provider.NllbTranslationProvider
 import eu.kanade.tachiyomi.core.translate.provider.OpusMtTranslationProvider
@@ -349,9 +350,11 @@ object TranslationEngine {
                         rawBox to sorted.medianAngle()
                     }
                     // Per-line masks — tight around the actual ink, slightly
-                    // inflated to cover anti-aliased character edges.
+                    // inflated to cover anti-aliased character edges. Inflate by
+                    // the glyph size (the box's short side): a vertical column's
+                    // height is its length, which over-erased bubble borders.
                     val masks = sorted.map { line ->
-                        val inflate = (line.box.height() * MASK_INFLATE_RATIO)
+                        val inflate = (min(line.box.width(), line.box.height()) * MASK_INFLATE_RATIO)
                             .toInt()
                             .coerceAtLeast(MASK_INFLATE_MIN_PX)
                         Rect(line.box).apply { inset(-inflate, -inflate) }
@@ -443,9 +446,20 @@ object TranslationEngine {
     }
 
     private fun shouldMerge(a: LineInfo, b: LineInfo): Boolean {
-        if (a.orientation != b.orientation) return false
+        // A near-square line can join either orientation's cluster; otherwise
+        // only lines that read the same way merge.
+        val candidates = when {
+            a.isOrientationAmbiguous && b.isOrientationAmbiguous -> Orientation.entries
+            a.isOrientationAmbiguous -> listOf(b.orientation)
+            b.isOrientationAmbiguous -> listOf(a.orientation)
+            a.orientation == b.orientation -> listOf(a.orientation)
+            else -> return false
+        }
+        return candidates.any { mergesAs(it, a, b) }
+    }
 
-        return when (a.orientation) {
+    private fun mergesAs(orientation: Orientation, a: LineInfo, b: LineInfo): Boolean {
+        return when (orientation) {
             Orientation.HORIZONTAL -> {
                 val perpGap = verticalGap(a.box, b.box)
                 val parallelOverlap = horizontalOverlap(a.box, b.box)
@@ -484,8 +498,10 @@ object TranslationEngine {
         max(0, min(a.bottom, b.bottom) - max(a.top, b.top))
 
     private fun List<LineInfo>.dominantOrientation(): Orientation {
-        val horizontals = count { it.orientation == Orientation.HORIZONTAL }
-        return if (horizontals * 2 >= size) Orientation.HORIZONTAL else Orientation.VERTICAL
+        // Near-square lines carry no direction; let the decided ones vote.
+        val voters = filterNot { it.isOrientationAmbiguous }.ifEmpty { this }
+        val horizontals = voters.count { it.orientation == Orientation.HORIZONTAL }
+        return if (horizontals * 2 >= voters.size) Orientation.HORIZONTAL else Orientation.VERTICAL
     }
 
     private fun List<LineInfo>.sortedInReadingOrder(orientation: Orientation): List<LineInfo> =

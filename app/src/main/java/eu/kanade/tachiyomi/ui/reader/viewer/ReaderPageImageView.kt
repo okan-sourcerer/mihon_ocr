@@ -94,6 +94,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
         onScaleChanged?.invoke(newScale)
     }
 
+    /** The SSIV panned (drag, fling or animated move); its source→view mapping changed. */
+    open fun onCenterChanged() {}
+
     @CallSuper
     open fun onViewClicked() {
         onViewClicked?.invoke()
@@ -258,7 +261,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     }
 
                     override fun onCenterChanged(newCenter: PointF?, origin: Int) {
-                        // Not used
+                        this@ReaderPageImageView.onCenterChanged()
                     }
                 },
             )

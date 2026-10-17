@@ -2,7 +2,6 @@ package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.PointF
 import android.view.LayoutInflater
@@ -17,6 +16,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.overlay.TranslationOverlayView
+import eu.kanade.tachiyomi.ui.reader.overlay.decodeOcrBitmap
 import eu.kanade.tachiyomi.ui.reader.overlay.tlog
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
@@ -82,6 +82,10 @@ class PagerPageHolder(
      */
     private var translatedFor: ReaderPage? = null
 
+    /** Size of the bitmap OCR ran on; overlay boxes are in its coordinates. */
+    private var ocrBitmapWidth = 0
+    private var ocrBitmapHeight = 0
+
     init {
         loadJob = scope.launch { loadPageAndProcessStatus() }
     }
@@ -110,10 +114,17 @@ class PagerPageHolder(
                 val streamFn = page.stream ?: return@launch
                 val ssiv = getSubsamplingView() ?: return@launch
 
-                // Decode off the main thread to avoid freezing the UI.
+                // Decode off the main thread to avoid freezing the UI. OCR the
+                // same processed (split/rotated, border-cropped) image the SSIV
+                // shows, or the overlay lands in the wrong place.
                 val bitmap = withIOContext {
-                    runCatching { streamFn().use { BitmapFactory.decodeStream(it) } }.getOrNull()
+                    runCatching {
+                        val source = streamFn().use { process(item, Buffer().readFrom(it), notifySplit = false) }
+                        decodeOcrBitmap(source, viewer.config.imageCropBorders)
+                    }.getOrNull()
                 } ?: return@launch
+                ocrBitmapWidth = bitmap.width
+                ocrBitmapHeight = bitmap.height
 
                 val blocks = try {
                     TranslationEngine.recognizeAndTranslate(
@@ -163,12 +174,17 @@ class PagerPageHolder(
         }
     }
 
+    /**
+     * Map OCR-bitmap coordinates to view coordinates. Scales by the OCR bitmap's
+     * own size rather than the SSIV's source size, so a bitmap decoded at a
+     * different resolution than the displayed one still lines up.
+     */
     private fun SubsamplingScaleImageView.computeSourceToViewMatrix(): Matrix? {
-        if (!isReady) return null
+        if (!isReady || ocrBitmapWidth <= 0 || ocrBitmapHeight <= 0) return null
         val origin = sourceToViewCoord(PointF(0f, 0f)) ?: return null
         val far = sourceToViewCoord(PointF(sWidth.toFloat(), sHeight.toFloat())) ?: return null
-        val sx = (far.x - origin.x) / sWidth
-        val sy = (far.y - origin.y) / sHeight
+        val sx = (far.x - origin.x) / ocrBitmapWidth
+        val sy = (far.y - origin.y) / ocrBitmapHeight
         return Matrix().apply {
             postScale(sx, sy)
             postTranslate(origin.x, origin.y)
@@ -297,7 +313,11 @@ class PagerPageHolder(
         }
     }
 
-    private fun process(page: ReaderPage, imageSource: BufferedSource): BufferedSource {
+    /**
+     * @param notifySplit false for a re-process (translation OCR) of a page that
+     * was already displayed, so a double page isn't announced as split twice.
+     */
+    private fun process(page: ReaderPage, imageSource: BufferedSource, notifySplit: Boolean = true): BufferedSource {
         if (viewer.config.dualPageRotateToFit) {
             return rotateDualPage(imageSource)
         }
@@ -315,7 +335,7 @@ class PagerPageHolder(
             return imageSource
         }
 
-        onPageSplit(page)
+        if (notifySplit) onPageSplit(page)
 
         return splitInHalf(imageSource)
     }
@@ -391,6 +411,16 @@ class PagerPageHolder(
         // (where the whole list scales uniformly), the pager zooms the page's own
         // SSIV, so its source→view matrix changes — re-map the overlay to it.
         // setMatrix only re-maps existing items, so this is a no-op pre-OCR.
+        remapOverlay()
+    }
+
+    override fun onCenterChanged() {
+        super.onCenterChanged()
+        // Panning a zoomed page moves the image under a stationary overlay.
+        remapOverlay()
+    }
+
+    private fun remapOverlay() {
         val overlay = translationOverlay ?: return
         val matrix = getSubsamplingView()?.computeSourceToViewMatrix() ?: return
         overlay.setMatrix(matrix)
