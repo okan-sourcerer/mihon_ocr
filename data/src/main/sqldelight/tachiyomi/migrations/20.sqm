@@ -1,0 +1,36 @@
+-- Machine-translated series title/description, shown alongside the originals on
+-- the manga detail screen. Deliberately NOT stored in `remote_memo`: that column is
+-- source-owned and overwritten on every refresh from the source.
+--
+-- The hash + config columns exist for cache invalidation: series owners edit
+-- descriptions, and switching translation provider or target language also
+-- invalidates a cached translation. See MangaTranslation.isStaleFor.
+ALTER TABLE manga ADD COLUMN user_translated_title TEXT;
+ALTER TABLE manga ADD COLUMN user_translated_description TEXT;
+ALTER TABLE manga ADD COLUMN user_translation_title_hash TEXT;
+ALTER TABLE manga ADD COLUMN user_translation_description_hash TEXT;
+ALTER TABLE manga ADD COLUMN user_translation_config TEXT;
+
+-- Databases from fork builds before the upstream 0.21 schema already held these
+-- translations in `mangas.translated_*`, which migration 17 does not copy over.
+-- ForkSchemaBridge set them aside in this table before migration 14 ran; on every
+-- other database it doesn't exist yet and the restore below is a no-op.
+CREATE TABLE IF NOT EXISTS fork_bridge_manga_translation(
+    id INTEGER NOT NULL PRIMARY KEY,
+    translated_title TEXT,
+    translated_description TEXT,
+    translation_title_hash TEXT,
+    translation_description_hash TEXT,
+    translation_config TEXT
+);
+
+UPDATE manga
+SET user_translated_title = B.translated_title,
+    user_translated_description = B.translated_description,
+    user_translation_title_hash = B.translation_title_hash,
+    user_translation_description_hash = B.translation_description_hash,
+    user_translation_config = B.translation_config
+FROM fork_bridge_manga_translation B
+WHERE manga.id = B.id;
+
+DROP TABLE fork_bridge_manga_translation;

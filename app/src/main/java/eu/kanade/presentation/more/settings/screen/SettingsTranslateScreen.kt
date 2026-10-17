@@ -5,9 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -22,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.core.translate.ModelState
@@ -29,15 +27,16 @@ import eu.kanade.tachiyomi.core.translate.TranslationEngine
 import eu.kanade.tachiyomi.core.translate.TranslationProvider
 import eu.kanade.tachiyomi.core.translate.ocr.OcrEngineInfo
 import eu.kanade.tachiyomi.core.translate.ocr.RecognizerInfo
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.Delete
+import mihon.icons.materialsymbols.rounded.Download
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 object SettingsTranslateScreen : SearchableSettings {
 
@@ -49,7 +48,8 @@ object SettingsTranslateScreen : SearchableSettings {
 
     @Composable
     override fun getPreferences(): List<Preference> {
-        val readerPref = remember { Injekt.get<ReaderPreferences>() }
+        val context = LocalContext.current
+        val readerPref = remember { context.appGraph.readerPreferences }
         val providers = TranslationEngine.availableProviders
 
         // Reconcile each provider's + recognizer's state with what's actually
@@ -217,7 +217,7 @@ object SettingsTranslateScreen : SearchableSettings {
                         }
                     }) {
                         Icon(
-                            imageVector = Icons.Outlined.Delete,
+                            imageVector = MaterialSymbols.Rounded.Delete,
                             contentDescription = stringResource(MR.strings.action_delete),
                         )
                     }
@@ -229,7 +229,7 @@ object SettingsTranslateScreen : SearchableSettings {
                         }
                     }) {
                         Icon(
-                            imageVector = Icons.Outlined.Download,
+                            imageVector = MaterialSymbols.Rounded.Download,
                             contentDescription = stringResource(MR.strings.action_download),
                         )
                     }
@@ -274,7 +274,7 @@ object SettingsTranslateScreen : SearchableSettings {
                         scope.launch { runCatching { TranslationEngine.deleteOcrModel(engine.id) } }
                     }) {
                         Icon(
-                            imageVector = Icons.Outlined.Delete,
+                            imageVector = MaterialSymbols.Rounded.Delete,
                             contentDescription = stringResource(MR.strings.action_delete),
                         )
                     }
@@ -284,7 +284,7 @@ object SettingsTranslateScreen : SearchableSettings {
                         scope.launch { runCatching { TranslationEngine.ensureOcrModel(engine.id) } }
                     }) {
                         Icon(
-                            imageVector = Icons.Outlined.Download,
+                            imageVector = MaterialSymbols.Rounded.Download,
                             contentDescription = stringResource(MR.strings.action_download),
                         )
                     }
@@ -363,7 +363,7 @@ object SettingsTranslateScreen : SearchableSettings {
                         onClick = { scope.launch { runCatching { provider.deleteModel(source, TARGET) } } },
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Delete,
+                            imageVector = MaterialSymbols.Rounded.Delete,
                             contentDescription = stringResource(MR.strings.action_delete),
                         )
                     }
@@ -374,7 +374,7 @@ object SettingsTranslateScreen : SearchableSettings {
                         onClick = { scope.launch { runCatching { provider.ensureModel(source, TARGET) } } },
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Download,
+                            imageVector = MaterialSymbols.Rounded.Download,
                             contentDescription = stringResource(MR.strings.action_download),
                         )
                     }

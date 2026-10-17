@@ -1,50 +1,49 @@
 package eu.kanade.tachiyomi.ui.deeplink
 
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import kotlinx.coroutines.flow.update
-import mihon.core.viewmodel.StateViewModel
-import tachiyomi.core.common.util.lang.launchIO
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.track.interactor.GetMangaByTrackerEntry
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Resolves an incoming `mihon://track` deep link to the library entries linked
  * to that tracker entry. See [TrackerDeepLinkScreen] for how each outcome is
  * presented.
  */
+@AssistedInject
 class TrackerDeepLinkViewModel(
-    private val trackerId: Long,
-    private val remoteId: Long,
-    private val title: String,
-    private val getMangaByTrackerEntry: GetMangaByTrackerEntry = Injekt.get(),
-) : StateViewModel<TrackerDeepLinkViewModel.State>(State.Loading) {
+    @Assisted private val trackerId: Long,
+    @Assisted private val remoteId: Long,
+    @Assisted private val title: String,
+    private val getMangaByTrackerEntry: GetMangaByTrackerEntry,
+) : ViewModel() {
 
-    companion object {
-        val TRACKER_ID_KEY = CreationExtras.Key<Long>()
-        val REMOTE_ID_KEY = CreationExtras.Key<Long>()
-        val TITLE_KEY = CreationExtras.Key<String>()
+    val state: StateFlow<State>
+        field = MutableStateFlow<State>(State.Loading)
 
-        val Factory = viewModelFactory {
-            initializer {
-                TrackerDeepLinkViewModel(
-                    trackerId = get(TRACKER_ID_KEY)!!,
-                    remoteId = get(REMOTE_ID_KEY)!!,
-                    title = get(TITLE_KEY).orEmpty(),
-                )
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(trackerId: Long, remoteId: Long, title: String): TrackerDeepLinkViewModel
     }
 
     init {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             val manga = getMangaByTrackerEntry.await(trackerId, remoteId, title)
-            mutableState.update { State.Result(manga) }
+            state.value = State.Result(manga)
         }
     }
 

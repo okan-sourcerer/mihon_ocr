@@ -4,8 +4,9 @@ import android.app.Application
 import android.content.ContentValues
 import android.net.Uri
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -21,7 +22,7 @@ class MmlApi(private val trackId: Long) {
     private val context: Application by lazy { Injekt.get() }
 
     /** Fuzzy candidate search used by the tracker bind sheet. */
-    suspend fun search(query: String): List<TrackSearch> = withIOContext {
+    suspend fun search(query: String): List<TrackSearch> = withContext(Dispatchers.IO) {
         val uri = entriesUri().buildUpon()
             .appendQueryParameter("q", query)
             .build()
@@ -29,7 +30,7 @@ class MmlApi(private val trackId: Long) {
     }
 
     /** Single entry lookup, used by refresh(). */
-    suspend fun getById(localId: Long): TrackSearch? = withIOContext {
+    suspend fun getById(localId: Long): TrackSearch? = withContext(Dispatchers.IO) {
         queryEntries(entryUri(localId)).firstOrNull()
     }
 
@@ -47,7 +48,7 @@ class MmlApi(private val trackId: Long) {
         lastChapterRead: Int,
         rating: Double? = null,
         review: String? = null,
-    ): Unit = withIOContext {
+    ): Unit = withContext(Dispatchers.IO) {
         val values = ContentValues().apply {
             put(VAL_LAST_READ, lastChapterRead)
             rating?.takeIf { it > 0.0 }?.let { put(VAL_RATING, it) }

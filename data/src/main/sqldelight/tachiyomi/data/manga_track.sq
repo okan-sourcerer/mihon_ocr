@@ -1,0 +1,109 @@
+import kotlin.Boolean;
+import kotlin.time.Instant;
+
+CREATE TABLE manga_track(
+    id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    tracker_id INTEGER NOT NULL,
+    remote_id INTEGER NOT NULL,
+    remote_url TEXT NOT NULL,
+    library_id INTEGER,
+    title TEXT NOT NULL,
+    last_chapter_read REAL NOT NULL,
+    total_chapters INTEGER NOT NULL,
+    status INTEGER NOT NULL,
+    score REAL NOT NULL,
+    start_date INTEGER AS Instant,
+    finish_date INTEGER AS Instant,
+    private INTEGER AS Boolean NOT NULL DEFAULT 0,
+    user_review TEXT,
+    UNIQUE (manga_id, tracker_id),
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX manga_track_tracker_id_remote_id_index ON manga_track(tracker_id, remote_id);
+
+delete:
+DELETE FROM manga_track
+WHERE manga_id = :mangaId
+AND tracker_id = :trackerId;
+
+getTracks:
+SELECT
+    id, manga_id, tracker_id, remote_id, remote_url, library_id, title, last_chapter_read,
+    total_chapters, status, score, start_date, finish_date, private, user_review
+FROM manga_track;
+
+getTrackById:
+SELECT
+    id, manga_id, tracker_id, remote_id, remote_url, library_id, title, last_chapter_read,
+    total_chapters, status, score, start_date, finish_date, private, user_review
+FROM manga_track
+WHERE id = :id;
+
+getTracksByMangaId:
+SELECT
+    id, manga_id, tracker_id, remote_id, remote_url, library_id, title, last_chapter_read,
+    total_chapters, status, score, start_date, finish_date, private, user_review
+FROM manga_track
+WHERE manga_id = :mangaId;
+
+getTracksByMangaIds:
+SELECT
+    id, manga_id, tracker_id, remote_id, remote_url, library_id, title, last_chapter_read,
+    total_chapters, status, score, start_date, finish_date, private, user_review
+FROM manga_track
+WHERE manga_id IN :mangaIds
+ORDER BY manga_id, tracker_id;
+
+-- Reverse of the usual direction: given a tracker entry, which library entries
+-- are linked to it? Used to route an incoming deep link from a tracker app.
+-- Returns more than one row when several library entries (e.g. the same series
+-- from different sources) are tracked against the same remote entry.
+getMangaIdsByRemoteId:
+SELECT manga_id
+FROM manga_track
+WHERE tracker_id = :trackerId AND remote_id = :remoteId;
+
+upsert:
+INSERT INTO manga_track(
+    manga_id, tracker_id, remote_id, remote_url, library_id, title, last_chapter_read,
+    total_chapters, status, score, start_date, finish_date, private, user_review
+)
+VALUES (
+    :mangaId, :trackerId, :remoteId, :remoteUrl, :libraryId, :title, :lastChapterRead,
+    :totalChapters, :status, :score, :startDate, :finishDate, :private, :userReview
+)
+ON CONFLICT(manga_id, tracker_id) DO UPDATE SET
+    remote_id = excluded.remote_id,
+    remote_url = excluded.remote_url,
+    library_id = excluded.library_id,
+    title = excluded.title,
+    last_chapter_read = excluded.last_chapter_read,
+    total_chapters = excluded.total_chapters,
+    status = excluded.status,
+    score = excluded.score,
+    start_date = excluded.start_date,
+    finish_date = excluded.finish_date,
+    private = excluded.private,
+    user_review = excluded.user_review;
+
+update:
+UPDATE manga_track
+SET
+    manga_id = coalesce(:mangaId, manga_id),
+    tracker_id = coalesce(:trackerId, tracker_id),
+    remote_id = coalesce(:remoteId, remote_id),
+    remote_url = coalesce(:remoteUrl, remote_url),
+    library_id = coalesce(:libraryId, library_id),
+    title = coalesce(:title, title),
+    last_chapter_read = coalesce(:lastChapterRead, last_chapter_read),
+    total_chapters = coalesce(:totalChapters, total_chapters),
+    status = coalesce(:status, status),
+    score = coalesce(:score, score),
+    start_date = coalesce(:startDate, start_date),
+    finish_date = coalesce(:finishDate, finish_date),
+    private = coalesce(:private, private),
+    user_review = coalesce(:userReview, user_review)
+WHERE id = :id;

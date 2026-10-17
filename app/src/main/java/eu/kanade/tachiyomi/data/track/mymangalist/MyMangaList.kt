@@ -89,6 +89,9 @@ class MyMangaList(id: Long) : BaseTracker(id, "MyMangaList") {
         return track
     }
 
+    // No remote account, so nothing to refresh
+    override suspend fun updateUserConfig() = Unit
+
     override suspend fun login(username: String, password: String) {
         // No remote account: store placeholders so the tracker reports as logged in.
         saveCredentials(username.ifBlank { "local" }, password.ifBlank { "local" })

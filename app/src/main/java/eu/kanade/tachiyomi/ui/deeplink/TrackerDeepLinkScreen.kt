@@ -8,10 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.manga.components.BaseMangaListItem
 import eu.kanade.presentation.util.Screen
@@ -43,14 +42,9 @@ class TrackerDeepLinkScreen(
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
 
-        val viewModel = viewModel<TrackerDeepLinkViewModel>(
-            factory = TrackerDeepLinkViewModel.Factory,
-            extras = CreationExtras {
-                set(TrackerDeepLinkViewModel.TRACKER_ID_KEY, trackerId)
-                set(TrackerDeepLinkViewModel.REMOTE_ID_KEY, remoteId)
-                set(TrackerDeepLinkViewModel.TITLE_KEY, fallbackQuery)
-            },
-        )
+        val viewModel = assistedMetroViewModel<TrackerDeepLinkViewModel, TrackerDeepLinkViewModel.Factory> {
+            create(trackerId = trackerId, remoteId = remoteId, title = fallbackQuery)
+        }
         val state by viewModel.state.collectAsState()
 
         Scaffold(

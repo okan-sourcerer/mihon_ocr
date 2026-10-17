@@ -1,5 +1,6 @@
 package tachiyomi.domain.track.interactor
 
+import dev.zacsweers.metro.Inject
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.track.repository.TrackRepository
@@ -13,6 +14,7 @@ import tachiyomi.domain.track.repository.TrackRepository
  * entry can be tracked against several library entries (typically the same
  * series added from different sources), so callers must handle a list.
  */
+@Inject
 class GetMangaByTrackerEntry(
     private val trackRepository: TrackRepository,
     private val mangaRepository: MangaRepository,

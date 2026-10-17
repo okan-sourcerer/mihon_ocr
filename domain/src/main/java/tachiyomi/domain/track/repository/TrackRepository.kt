@@ -15,6 +15,9 @@ interface TrackRepository {
      * can be tracked against one remote entry.
      */
     suspend fun getMangaIdsByRemoteId(trackerId: Long, remoteId: Long): List<Long>
+    suspend fun getTracksByMangaIds(mangaIds: List<Long>): Map<Long, List<Track>>
+
+    suspend fun getTracks(): List<Track>
 
     fun getTracksAsFlow(): Flow<List<Track>>
 
@@ -22,7 +25,7 @@ interface TrackRepository {
 
     suspend fun delete(mangaId: Long, trackerId: Long)
 
-    suspend fun insert(track: Track)
+    suspend fun upsert(track: Track)
 
-    suspend fun insertAll(tracks: List<Track>)
+    suspend fun upsertAll(tracks: List<Track>)
 }

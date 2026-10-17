@@ -25,18 +25,17 @@ import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.dpToPx
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import okio.Buffer
 import okio.BufferedSource
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.withIOContext
-import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
@@ -109,6 +108,9 @@ class WebtoonPageHolder(
     private var pendingBlocks: List<eu.kanade.tachiyomi.core.translate.TranslatedBlock>? = null
     private var pendingBitmap: android.graphics.Bitmap? = null
 
+    /** Width of the bitmap OCR ran on, which the strip view's scale is measured against. */
+    private var ocrSourceWidth = 0
+
     /**
      * Re-pushes a fresh source→view matrix to the overlay whenever the SSIV
      * is laid out. RecyclerView preloads pages while they're offscreen, so the
@@ -128,9 +130,8 @@ class WebtoonPageHolder(
             tryPushPending()
             return
         }
-        val ssiv = frame.getSubsamplingView() ?: return
         val overlay = translationOverlay ?: return
-        val matrix = ssiv.computeSourceToViewMatrix() ?: return
+        val matrix = computeSourceToViewMatrix() ?: return
         overlay.setMatrix(matrix)
     }
 
@@ -143,8 +144,7 @@ class WebtoonPageHolder(
         val blocks = pendingBlocks ?: return
         val bitmap = pendingBitmap ?: return
         val activePage = page ?: return
-        val ssiv = frame.getSubsamplingView() ?: return
-        val matrix = ssiv.computeSourceToViewMatrix() ?: return
+        val matrix = computeSourceToViewMatrix() ?: return
         val overlay = ensureOverlay()
         overlay.updateBlocks(blocks, bitmap, matrix)
         overlay.hideLoading()
@@ -219,7 +219,7 @@ class WebtoonPageHolder(
         translatedFor = null
         pendingBlocks = null
         pendingBitmap = null
-        frame.getSubsamplingView()?.removeOnLayoutChangeListener(ssivLayoutListener)
+        frame.getPageContentView()?.removeOnLayoutChangeListener(ssivLayoutListener)
         frame.removeCallbacks(matrixSettleRunnable)
         translationOverlay?.clear()
         translationOverlay?.hideLoading()
@@ -232,9 +232,8 @@ class WebtoonPageHolder(
                 bottomMargin = 15.dpToPx
             }
 
-            val margin = Resources.getSystem().displayMetrics.widthPixels * (viewer.config.sidePadding / 100f)
-            marginEnd = margin.toInt()
-            marginStart = margin.toInt()
+            marginEnd = viewer.recycler.sidePaddingPixels
+            marginStart = viewer.recycler.sidePaddingPixels
         }
     }
 
@@ -251,7 +250,7 @@ class WebtoonPageHolder(
         translatedFor = null
         pendingBlocks = null
         pendingBitmap = null
-        frame.getSubsamplingView()?.removeOnLayoutChangeListener(ssivLayoutListener)
+        frame.getPageContentView()?.removeOnLayoutChangeListener(ssivLayoutListener)
         frame.removeCallbacks(matrixSettleRunnable)
         translationOverlay?.clear()
         translationOverlay?.hideLoading()
@@ -288,11 +287,11 @@ class WebtoonPageHolder(
         translationJob = scope.launch {
             try {
                 val streamFn = activePage.stream ?: return@launch
-                val ssiv = frame.getSubsamplingView() ?: return@launch
+                val pageView = frame.getPageContentView() ?: return@launch
 
                 // Decode off the main thread — webtoon pages are huge and a
                 // main-thread decode freezes the UI (badly so on emulators).
-                val bitmap = withIOContext {
+                val bitmap = withContext(Dispatchers.IO) {
                     runCatching { streamFn().use { BitmapFactory.decodeStream(it) } }.getOrNull()
                 } ?: return@launch
                 // Holder may have rebound during the (now suspending) decode.
@@ -345,8 +344,9 @@ class WebtoonPageHolder(
                 // layout listener + settle ticks below will push it when it is.
                 pendingBlocks = blocks
                 pendingBitmap = bitmap
-                ssiv.removeOnLayoutChangeListener(ssivLayoutListener)
-                ssiv.addOnLayoutChangeListener(ssivLayoutListener)
+                ocrSourceWidth = bitmap.width
+                pageView.removeOnLayoutChangeListener(ssivLayoutListener)
+                pageView.addOnLayoutChangeListener(ssivLayoutListener)
                 scheduleMatrixSettle()
                 tryPushPending()
             } finally {
@@ -383,7 +383,7 @@ class WebtoonPageHolder(
         translatedFor = null
         pendingBlocks = null
         pendingBitmap = null
-        frame.getSubsamplingView()?.removeOnLayoutChangeListener(ssivLayoutListener)
+        frame.getPageContentView()?.removeOnLayoutChangeListener(ssivLayoutListener)
         frame.removeCallbacks(matrixSettleRunnable)
         translationOverlay?.clear()
         translationOverlay?.hideLoading()
@@ -393,6 +393,23 @@ class WebtoonPageHolder(
         return translationOverlay ?: TranslationOverlayView(context).also {
             translationOverlay = it
             frame.addView(it, MATCH_PARENT, MATCH_PARENT)
+        }
+    }
+
+    /**
+     * Maps OCR bitmap coordinates onto the frame the overlay is drawn in. Webtoon pages
+     * normally draw through a [WebtoonStripImageView], which scales the page uniformly
+     * to its own width from its top-left corner; the subsampling view is still used
+     * when a page isn't drawn as strips.
+     */
+    private fun computeSourceToViewMatrix(): Matrix? {
+        frame.getSubsamplingView()?.let { return it.computeSourceToViewMatrix() }
+        val strip = frame.getStripView() ?: return null
+        if (strip.width == 0 || strip.height == 0 || ocrSourceWidth <= 0) return null
+        val scale = strip.width.toFloat() / ocrSourceWidth
+        return Matrix().apply {
+            postScale(scale, scale)
+            postTranslate(strip.left.toFloat(), strip.top.toFloat())
         }
     }
 
@@ -419,7 +436,7 @@ class WebtoonPageHolder(
         val page = page ?: return
         val loader = page.chapter.pageLoader ?: return
         supervisorScope {
-            launchIO {
+            launch(Dispatchers.IO) {
                 loader.loadPage(page)
             }
             page.statusFlow.collectLatest { state ->
@@ -475,12 +492,14 @@ class WebtoonPageHolder(
         val streamFn = page?.stream ?: return
 
         try {
-            val (source, isAnimated) = withIOContext {
-                val source = streamFn().use { process(Buffer().readFrom(it)) }
+            val buffer = withContext(Dispatchers.IO) { streamFn().use { Buffer().readFrom(it) } }
+            // Splitting and merging decode the image, which is CPU work
+            val (source, isAnimated) = withContext(Dispatchers.Default) {
+                val source = process(buffer)
                 val isAnimated = ImageUtil.isAnimatedAndSupported(source)
                 Pair(source, isAnimated)
             }
-            withUIContext {
+            withContext(Dispatchers.Main) {
                 frame.setImage(
                     source,
                     isAnimated,
@@ -494,7 +513,7 @@ class WebtoonPageHolder(
             }
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e)
-            withUIContext {
+            withContext(Dispatchers.Main) {
                 setError(e)
             }
         }

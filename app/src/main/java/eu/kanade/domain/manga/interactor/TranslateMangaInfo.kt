@@ -1,5 +1,6 @@
 package eu.kanade.domain.manga.interactor
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.core.translate.SourceScript
 import eu.kanade.tachiyomi.core.translate.TextChunker
 import eu.kanade.tachiyomi.core.translate.TranslationEngine
@@ -20,6 +21,7 @@ import tachiyomi.domain.manga.repository.MangaRepository
  * The originals are never modified; the translation is stored alongside them (see
  * [MangaTranslation]) so the detail screen can show both.
  */
+@Inject
 class TranslateMangaInfo(
     private val mangaRepository: MangaRepository,
 ) {
