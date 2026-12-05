@@ -1,15 +1,13 @@
 package eu.kanade.tachiyomi.data.track.mymangalist
 
-import android.app.Application
 import android.content.ContentValues
+import android.content.Context
 import android.net.Uri
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Talks to the MyMangaList app's [content provider][AUTHORITY] over IPC.
@@ -17,9 +15,10 @@ import uy.kohesive.injekt.api.get
  * No network: this is a local ContentResolver bridge. Access is gated by a signature-level
  * permission declared by MyMangaList, so it only works when both apps are co-signed.
  */
-class MmlApi(private val trackId: Long) {
-
-    private val context: Application by lazy { Injekt.get() }
+class MmlApi(
+    private val trackId: Long,
+    private val context: Context,
+) {
 
     /** Fuzzy candidate search used by the tracker bind sheet. */
     suspend fun search(query: String): List<TrackSearch> = withContext(Dispatchers.IO) {

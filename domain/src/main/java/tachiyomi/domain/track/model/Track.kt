@@ -1,8 +1,9 @@
 package tachiyomi.domain.track.model
 
-import java.io.Serializable
+import kotlinx.serialization.Serializable
 import kotlin.time.Instant
 
+@Serializable
 data class Track(
     val id: Long,
     val mangaId: Long,
@@ -20,4 +21,4 @@ data class Track(
     val private: Boolean,
     /** The user's own written review. Null when the tracker has no review, or none was written. */
     val review: String?,
-) : Serializable
+)

@@ -1,9 +1,14 @@
 package eu.kanade.tachiyomi.data.track.mymangalist
 
 import dev.icerock.moko.resources.StringResource
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
+import eu.kanade.tachiyomi.data.track.TrackerDependencies
+import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
@@ -19,9 +24,13 @@ import tachiyomi.domain.track.model.Track as DomainTrack
  * There is no remote account — "login" just stores placeholder credentials so the tracker reports
  * itself as enabled. Type anything in the login dialog to turn it on.
  */
-class MyMangaList(id: Long) : BaseTracker(id, "MyMangaList") {
+@Inject
+@SingleIn(AppScope::class)
+class MyMangaList(
+    dependencies: TrackerDependencies,
+) : BaseTracker(TrackerManager.MY_MANGA_LIST, "MyMangaList", dependencies) {
 
-    private val api by lazy { MmlApi(id) }
+    private val api = MmlApi(id, dependencies.context)
 
     override fun getLogo(): Int = R.drawable.brand_mymangalist
 

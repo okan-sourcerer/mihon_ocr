@@ -1,0 +1,11 @@
+-- Move the fork's MyMangaList tracker off id 10, which upstream assigns to
+-- Hikka, to 99 — far outside upstream's range so the two never collide again.
+--
+-- Fork builds since 0.20.4 already did this (as their migration 15); this catches
+-- databases from older fork builds, which reach the upstream schema with
+-- MyMangaList tracks still at 10. Without it, TrackerManager.get() finds nothing
+-- for them and every tracked series silently appears untracked.
+--
+-- Safe because no tracker in this fork claims 10: Hikka sits at 12 here, so
+-- there is no row this could mistakenly convert.
+UPDATE manga_track SET tracker_id = 99 WHERE tracker_id = 10;

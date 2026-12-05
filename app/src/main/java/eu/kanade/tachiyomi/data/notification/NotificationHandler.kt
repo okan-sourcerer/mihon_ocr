@@ -50,23 +50,6 @@ object NotificationHandler {
         )
     }
 
-    // Bare APK-install intent, for launching directly (e.g. after an app update download).
-    fun installApkIntent(uri: Uri): Intent =
-        Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, ExtensionInstaller.APK_MIME)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
-        }
-
-    /**
-     * Returns [PendingIntent] that prompts user with apk install intent
-     *
-     * @param context context
-     * @param uri uri of apk that is installed
-     */
-    fun installApkPendingActivity(context: Context, uri: Uri): PendingIntent {
-        return PendingIntent.getActivity(context, 0, installApkIntent(uri), PendingIntent.FLAG_IMMUTABLE)
-    }
-
     fun openUrl(context: Context, url: String): PendingIntent {
         val notificationIntent = Intent(Intent.ACTION_VIEW, url.toUri())
         return PendingIntent.getActivity(context, 0, notificationIntent, PendingIntent.FLAG_IMMUTABLE)

@@ -31,6 +31,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Delete
@@ -38,7 +39,8 @@ import mihon.icons.materialsymbols.rounded.Download
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
-object SettingsTranslateScreen : SearchableSettings {
+@Serializable
+data object SettingsTranslateScreen : SearchableSettings {
 
     private const val TARGET = "en"
 

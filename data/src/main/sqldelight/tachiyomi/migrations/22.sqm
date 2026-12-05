@@ -1,11 +1,20 @@
--- Move the fork's MyMangaList tracker off id 10, which upstream assigns to
--- Hikka, to 99 — far outside upstream's range so the two never collide again.
+-- The user's own written review of a series, per tracker entry.
 --
--- Fork builds since 0.20.4 already did this (as their migration 15); this catches
--- databases from older fork builds, which reach the upstream schema with
--- MyMangaList tracks still at 10. Without it, TrackerManager.get() finds nothing
--- for them and every tracked series silently appears untracked.
---
--- Safe because no tracker in this fork claims 10: Hikka sits at 12 here, so
--- there is no row this could mistakenly convert.
-UPDATE manga_track SET tracker_id = 99 WHERE tracker_id = 10;
+-- Nullable with no default: null means "no review", which is distinct from an
+-- empty one, and lets a tracker that has no review concept simply leave it be.
+ALTER TABLE manga_track ADD COLUMN user_review TEXT;
+
+-- Reviews written on fork builds before the upstream 0.21 schema lived in
+-- `manga_sync.review`, which migration 17 does not copy over. ForkSchemaBridge set
+-- them aside here before migration 14 ran; elsewhere this restores nothing.
+CREATE TABLE IF NOT EXISTS fork_bridge_track_review(
+    id INTEGER NOT NULL PRIMARY KEY,
+    review TEXT
+);
+
+UPDATE manga_track
+SET user_review = B.review
+FROM fork_bridge_track_review B
+WHERE manga_track.id = B.id;
+
+DROP TABLE fork_bridge_track_review;

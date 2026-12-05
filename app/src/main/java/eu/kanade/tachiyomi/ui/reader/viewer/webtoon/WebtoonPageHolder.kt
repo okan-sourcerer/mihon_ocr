@@ -15,15 +15,15 @@ import androidx.core.view.updateMargins
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.core.translate.TranslationEngine
-import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.overlay.TranslationOverlayView
 import eu.kanade.tachiyomi.ui.reader.overlay.decodeOcrBitmap
 import eu.kanade.tachiyomi.ui.reader.overlay.tlog
+import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageErrorView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
-import eu.kanade.tachiyomi.ui.webview.WebViewActivity
+import eu.kanade.tachiyomi.ui.reader.viewer.processStripImage
 import eu.kanade.tachiyomi.util.system.dpToPx
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,11 +35,8 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import okio.Buffer
-import okio.BufferedSource
-import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.i18n.MR
 
 /**
  * Holder of the webtoon reader for a single page of a chapter.
@@ -67,7 +64,7 @@ class WebtoonPageHolder(
     /**
      * Error layout to show when the image fails to load.
      */
-    private var errorLayout: ReaderErrorBinding? = null
+    private var errorLayout: ReaderPageErrorView? = null
 
     /**
      * Getter to retrieve the height of the recycler view.
@@ -212,6 +209,7 @@ class WebtoonPageHolder(
         // Drop the previous page's stitch state before rebinding.
         viewer.stitchCoordinator.forget(this.page)
         this.page = page
+        frame.pageColorFilter = viewer.pageColorFilter
         loadJob?.cancel()
         loadJob = scope.launch { loadPageAndProcessStatus() }
         // Drop translation state from the previous page so we don't briefly
@@ -296,10 +294,12 @@ class WebtoonPageHolder(
                 // OCR the same processed (split/rotated, border-cropped) image
                 // the frame shows, or the overlay lands in the wrong place.
                 // Only the subsampling view crops borders; strips are drawn uncropped
-                val cropBorders = viewer.config.imageCropBorders && frame.getSubsamplingView() != null
+                val cropBorders = viewer.longStrip.cropBorders && frame.getSubsamplingView() != null
                 val bitmap = withContext(Dispatchers.IO) {
                     runCatching {
-                        val source = streamFn().use { process(Buffer().readFrom(it)) }
+                        val source = streamFn().use {
+                            viewer.simpleLongStrip.page.processStripImage(Buffer().readFrom(it))
+                        }
                         decodeOcrBitmap(context, source, cropBorders)
                     }.getOrNull()
                 } ?: return@launch
@@ -513,7 +513,7 @@ class WebtoonPageHolder(
             val buffer = withContext(Dispatchers.IO) { streamFn().use { Buffer().readFrom(it) } }
             // Splitting and merging decode the image, which is CPU work
             val (source, isAnimated) = withContext(Dispatchers.Default) {
-                val source = process(buffer)
+                val source = viewer.simpleLongStrip.page.processStripImage(buffer)
                 val isAnimated = ImageUtil.isAnimatedAndSupported(source)
                 Pair(source, isAnimated)
             }
@@ -522,9 +522,9 @@ class WebtoonPageHolder(
                     source,
                     isAnimated,
                     ReaderPageImageView.Config(
-                        zoomDuration = viewer.config.doubleTapAnimDuration,
+                        zoomDuration = viewer.general.doubleTapAnimDuration,
                         minimumScaleType = SubsamplingScaleImageView.SCALE_TYPE_FIT_WIDTH,
-                        cropBorders = viewer.config.imageCropBorders,
+                        cropBorders = viewer.longStrip.cropBorders,
                     ),
                 )
                 removeErrorLayout()
@@ -534,32 +534,6 @@ class WebtoonPageHolder(
             withContext(Dispatchers.Main) {
                 setError(e)
             }
-        }
-    }
-
-    private fun process(imageSource: BufferedSource): BufferedSource {
-        if (viewer.config.dualPageRotateToFit) {
-            return rotateDualPage(imageSource)
-        }
-
-        if (viewer.config.dualPageSplit) {
-            val isDoublePage = ImageUtil.isWideImage(imageSource)
-            if (isDoublePage) {
-                val upperSide = if (viewer.config.dualPageInvert) ImageUtil.Side.LEFT else ImageUtil.Side.RIGHT
-                return ImageUtil.splitAndMerge(imageSource, upperSide)
-            }
-        }
-
-        return imageSource
-    }
-
-    private fun rotateDualPage(imageSource: BufferedSource): BufferedSource {
-        val isDoublePage = ImageUtil.isWideImage(imageSource)
-        return if (isDoublePage) {
-            val rotation = if (viewer.config.dualPageRotateToFitInvert) -90f else 90f
-            ImageUtil.rotateImage(imageSource, rotation)
-        } else {
-            imageSource
         }
     }
 
@@ -599,34 +573,15 @@ class WebtoonPageHolder(
     }
 
     /**
-     * Initializes a button to retry pages.
+     * Shows the error of the page.
      */
-    private fun initErrorLayout(error: Throwable?): ReaderErrorBinding {
-        if (errorLayout == null) {
-            errorLayout = ReaderErrorBinding.inflate(LayoutInflater.from(context), frame, true)
-            errorLayout?.root?.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, (parentHeight * 0.8).toInt())
-            errorLayout?.actionRetry?.setOnClickListener {
-                page?.let { it.chapter.pageLoader?.retryPage(it) }
-            }
+    private fun initErrorLayout(error: Throwable?) {
+        val page = page ?: return
+        val errorLayout = errorLayout ?: ReaderPageErrorView(context).also {
+            frame.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, (parentHeight * 0.8).toInt()))
+            errorLayout = it
         }
-
-        val imageUrl = page?.imageUrl
-        errorLayout?.actionOpenInWebView?.isVisible = imageUrl != null
-        if (imageUrl != null) {
-            if (imageUrl.startsWith("http", true)) {
-                errorLayout?.actionOpenInWebView?.setOnClickListener {
-                    val sourceId = viewer.activity.viewModel.manga?.source
-
-                    val intent = WebViewActivity.newIntent(context, imageUrl, sourceId)
-                    context.startActivity(intent)
-                }
-            }
-        }
-
-        errorLayout?.errorMessage?.text = with(context) { error?.formattedMessage }
-            ?: context.stringResource(MR.strings.decode_image_error)
-
-        return errorLayout!!
+        errorLayout.bind(page = page, error = error, sourceId = viewer.activity.viewModel.manga?.source)
     }
 
     /**
@@ -634,7 +589,7 @@ class WebtoonPageHolder(
      */
     private fun removeErrorLayout() {
         errorLayout?.let {
-            frame.removeView(it.root)
+            frame.removeView(it)
             errorLayout = null
         }
     }

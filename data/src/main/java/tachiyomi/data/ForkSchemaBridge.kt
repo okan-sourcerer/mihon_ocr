@@ -15,7 +15,7 @@ import app.cash.sqldelight.db.SqlSchema
  *
  * A fork database is told apart from an upstream one at the same version by the `mangas.translated_title` column,
  * which only the fork's migration 14 adds. For one, the fork's data is set aside in `fork_bridge_*` tables and the
- * migration starts over from 14 — the version every fork migration was applied on top of. Migrations 20 and 21
+ * migration starts over from 14 — the version every fork migration was applied on top of. Migrations 21 and 22
  * put the data back once the new columns exist, and drop the tables. Upstream's 14 (the Kitsu score rescale) runs
  * exactly once this way: the fork's own 14 was unrelated, so its Kitsu scores are still on the old scale.
  */
@@ -52,7 +52,7 @@ object ForkSchemaBridge : SqlSchema<QueryResult.AsyncValue<Unit>> {
     }
 
     private suspend fun setAsideForkData(driver: SqlDriver) {
-        // Column names here are read back by migrations 20 and 21
+        // Column names here are read back by migrations 21 and 22
         driver.execute(
             null,
             """
