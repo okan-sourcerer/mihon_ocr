@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.webtoon
 
 import android.graphics.Rect
+import eu.kanade.tachiyomi.core.translate.SourceScript
 import eu.kanade.tachiyomi.core.translate.TranslatedBlock
 import eu.kanade.tachiyomi.core.translate.TranslationEngine
 import eu.kanade.tachiyomi.core.translate.VerticalAlign
@@ -85,7 +86,7 @@ internal class WebtoonTranslationCoordinator(private val viewer: WebtoonViewer) 
     ) {
         val upBlk = up.blocks[ui]
         val loBlk = lo.blocks[li]
-        val joined = "${upBlk.originalText} ${loBlk.originalText}".trim()
+        val joined = SourceScript.joinLines(listOf(upBlk.originalText, loBlk.originalText), upBlk.sourceLang)
         val merged = runCatching {
             TranslationEngine.translateText(joined, upBlk.sourceLang, TARGET)
         }.getOrNull() ?: return

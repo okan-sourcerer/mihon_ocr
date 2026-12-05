@@ -23,52 +23,91 @@ package eu.kanade.tachiyomi.core.translate
  *  - Suffix honorifics (rendered "-san") glue to the preceding word; standalone
  *    terms of address ("oppa") render as plain words.
  *  - It can false-positive when an honorific kana sequence is really part of an
- *    ordinary word (e.g. たくさん "a lot" → "taku-san"). Acceptable for a
- *    user-toggled feature; refine the lexicon if a specific word misfires.
+ *    ordinary word. Each [Term] carries guards for the common cases (たくさん,
+ *    ちゃんと, 君 as "you"…); add one when a specific word misfires.
  */
 internal object Honorifics {
 
     /**
-     * Per-language source→romanized maps. Entries whose value starts with "-"
+     * One lexicon entry: source token → romanized form. Forms starting with "-"
      * are **suffixes** (glued to the preceding name); the rest are standalone
-     * terms of address. Order doesn't matter here — [protect] always matches
-     * the longest source token first (so 先輩 beats 先, 선배님 beats 선배).
+     * terms of address. Order doesn't matter — [protect] always matches the
+     * longest source token first (so 先輩 beats 先, 선배님 beats 선배).
+     * A match is skipped when the character right before it
+     * is in [notAfterChars], when the text right after it starts with one of
+     * [notBefore], or (with [nameBefore]) when no kanji/katakana name precedes
+     * it. These guards carve out the everyday words that contain an honorific's
+     * kana: ちゃんと, たくさん, 君 meaning "you", 彼氏, 様子, 날씨, 인형, 형태…
      */
-    private val JA: Map<String, String> = mapOf(
-        "先生" to "-sensei",
-        "先輩" to "-senpai",
-        "後輩" to "-kouhai",
-        "ちゃん" to "-chan",
-        "くん" to "-kun",
-        "君" to "-kun",
-        "さん" to "-san",
-        "様" to "-sama",
-        "さま" to "-sama",
-        "殿" to "-dono",
-        "氏" to "-shi",
+    private class Term(
+        val src: String,
+        val rom: String,
+        val notAfterChars: String = "",
+        val notBefore: List<String> = emptyList(),
+        val nameBefore: Boolean = false,
+        /**
+         * When set, [notBefore] applies only if the match follows one of these
+         * characters (or punctuation / the start): ゆいちゃんと is "with Yui-chan",
+         * while もっとちゃんと and a sentence-initial ちゃんと are the adverb.
+         */
+        val notBeforeOnlyAfter: String? = null,
     )
 
-    private val KO: Map<String, String> = mapOf(
-        "선배님" to "-sunbaenim",
-        "선배" to "sunbae",
-        "오빠" to "oppa",
-        "누나" to "noona",
-        "언니" to "unnie",
-        "형님" to "hyungnim",
-        "형" to "hyung",
-        "님" to "-nim",
-        "씨" to "-ssi",
+    private val JA: List<Term> = listOf(
+        Term("先生", "-sensei"),
+        Term("先輩", "-senpai"),
+        Term("後輩", "-kouhai"),
+        Term(
+            "ちゃん",
+            "-chan",
+            notBefore = listOf("と"),
+            notBeforeOnlyAfter = "はがをにもとでてっよねらしくりおのへや",
+        ),
+        Term("くん", "-kun"),
+        Term("君", "-kun", notAfterChars = "諸", notBefore = listOf("主", "臨"), nameBefore = true),
+        Term("さん", "-san", notAfterChars = "く"),
+        Term(
+            "様",
+            "-sama",
+            notAfterChars = "同模仕異多有一今左外文紋",
+            notBefore = listOf("子", "々", "相", "式", "態"),
+        ),
+        Term("さま", "-sama", notAfterChars = "らり", notBefore = listOf("ざ", "す", "る", "れ", "ら", "ろ", "っ")),
+        Term("殿", "-dono", notBefore = listOf("下", "堂")),
+        Term("氏", "-shi", notAfterChars = "彼", notBefore = listOf("名", "族")),
     )
 
-    private val ZH: Map<String, String> = mapOf(
-        "前辈" to "-qianbei",
-        "哥哥" to "gege",
-        "姐姐" to "jiejie",
-        "哥" to "-ge",
-        "姐" to "-jie",
+    private val KO: List<Term> = listOf(
+        Term("선배님", "-sunbaenim"),
+        Term("선배", "sunbae"),
+        Term("오빠", "oppa"),
+        Term("누나", "noona"),
+        Term("언니", "unnie"),
+        Term("형님", "hyungnim"),
+        Term(
+            "형",
+            "hyung",
+            notAfterChars = "인모체원대소외유변정성중신구동선지전곡기거조",
+            notBefore = listOf("태", "식", "사", "제", "편", "성", "상", "벌", "광", "법", "량", "용", "세", "평", "질"),
+        ),
+        Term("님", "-nim"),
+        Term(
+            "씨",
+            "-ssi",
+            notAfterChars = "날솜글말맵불음저가",
+            notBefore = listOf("발", "앗", "름", "족", "뿌"),
+        ),
     )
 
-    private fun lexicon(lang: String): Map<String, String>? = when (lang) {
+    private val ZH: List<Term> = listOf(
+        Term("前辈", "-qianbei"),
+        Term("哥哥", "gege"),
+        Term("姐姐", "jiejie"),
+        Term("哥", "-ge", notBefore = listOf("们")),
+        Term("姐", "-jie", notBefore = listOf("妹", "们")),
+    )
+
+    private fun lexicon(lang: String): List<Term>? = when (lang) {
         "ja" -> JA
         "ko" -> KO
         "zh" -> ZH
@@ -84,14 +123,42 @@ internal object Honorifics {
         val restore = LinkedHashMap<String, String>()
         var idx = 0
         // Longest source token first so specific forms win over their prefixes.
-        for ((src, rom) in lex.entries.sortedByDescending { it.key.length }) {
-            if (!working.contains(src)) continue
-            val tag = tagFor(idx++)
-            working = working.replace(src, tag)
-            restore[tag] = rom
+        for (term in lex.sortedByDescending { it.src.length }) {
+            if (!working.contains(term.src)) continue
+            val tag = tagFor(idx)
+            val replaced = replaceGuarded(working, term, tag)
+            if (replaced == working) continue
+            working = replaced
+            restore[tag] = term.rom
+            idx++
         }
         return Protected(working, restore)
     }
+
+    private fun replaceGuarded(text: String, term: Term, tag: String): String {
+        val sb = StringBuilder(text.length)
+        var from = 0
+        while (true) {
+            val at = text.indexOf(term.src, from)
+            if (at < 0) break
+            val end = at + term.src.length
+            val prev = text.getOrNull(at - 1)
+            val beforeGuardApplies = term.notBeforeOnlyAfter == null ||
+                prev == null || !prev.isLetter() || prev in term.notBeforeOnlyAfter
+            val skip = (prev != null && prev in term.notAfterChars) ||
+                (beforeGuardApplies && term.notBefore.any { text.startsWith(it, end) }) ||
+                (term.nameBefore && (prev == null || !prev.isNameChar()))
+            sb.append(text, from, at)
+            sb.append(if (skip) term.src else tag)
+            from = end
+        }
+        sb.append(text, from, text.length)
+        return sb.toString()
+    }
+
+    /** Kanji or katakana: what a name in front of 君 is written in. */
+    private fun Char.isNameChar(): Boolean =
+        code in 0x4E00..0x9FFF || code in 0x3400..0x4DBF || code in 0x30A1..0x30FC
 
     /** Swap sentinels in [text] back to their romanized honorifics. */
     fun restore(text: String, restore: Map<String, String>): String {

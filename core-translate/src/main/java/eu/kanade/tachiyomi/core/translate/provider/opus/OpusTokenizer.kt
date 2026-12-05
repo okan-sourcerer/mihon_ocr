@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.core.translate.tlog
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.Normalizer
 import kotlin.math.max
 
 /**
@@ -20,8 +21,8 @@ import kotlin.math.max
  * subwords, and turn the "▁" word-boundary marker back into spaces.
  *
  * Limits relative to the C++ SentencePiece:
- * - We don't normalize Unicode (NFKC). OPUS-MT inputs are already-decoded
- *   manga text; this is OK in practice.
+ * - NFKC via java.text.Normalizer stands in for SentencePiece's precompiled
+ *   `nmt_nfkc` charsmap (the export ships it as null anyway).
  * - We don't implement n-best sampling. We only use the 1-best segmentation,
  *   which is what greedy translation needs.
  */
@@ -60,13 +61,21 @@ internal class OpusTokenizer private constructor(
         return sb.toString().replace(WORD_BOUNDARY, ' ').trim()
     }
 
-    /** SentencePiece prefixes text with ▁ and replaces internal spaces with ▁. */
+    /**
+     * Mirror the export's normalizer + pre-tokenizer: NFKC (SentencePiece's
+     * `nmt_nfkc`), whitespace runs collapsed, then ▁ before every word.
+     *
+     * NFKC matters: the OPUS vocabularies hold only the half-width forms of
+     * `！？～`, `…` (as "...") and full-width Latin, so without it each of those
+     * (everywhere in manga) became an `<unk>`.
+     */
     private fun normalize(text: String): String {
-        val trimmed = text.trim()
-        val sb = StringBuilder(trimmed.length + 1)
-        sb.append(WORD_BOUNDARY)
-        for (c in trimmed) {
-            sb.append(if (c == ' ') WORD_BOUNDARY else c)
+        val nfkc = Normalizer.normalize(text, Normalizer.Form.NFKC)
+        val words = nfkc.split(WHITESPACE).filter { it.isNotEmpty() }
+        val sb = StringBuilder(nfkc.length + words.size)
+        for (word in words) {
+            sb.append(WORD_BOUNDARY)
+            sb.append(word)
         }
         return sb.toString()
     }
@@ -121,6 +130,7 @@ internal class OpusTokenizer private constructor(
 
     companion object {
         private const val WORD_BOUNDARY = '▁' // ▁
+        private val WHITESPACE = Regex("\\s+")
         private const val UNK_PENALTY = -10f
 
         fun load(spec: OpusModelSpec, storage: OpusModelStorage): OpusTokenizer {

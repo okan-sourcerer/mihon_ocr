@@ -40,6 +40,69 @@ internal class CtdDetector private constructor(
         val srcW = bitmap.width
         val srcH = bitmap.height
         if (srcW <= 0 || srcH <= 0) return emptyList()
+        val shortSide = min(srcW, srcH)
+        val longSide = max(srcW, srcH)
+        if (longSide <= shortSide * TILE_ASPECT) return detectTile(bitmap)
+
+        // A webtoon strip letterboxed whole into 1024² shrinks its text below
+        // what the model can see (720×6000 → 123×1024). Detect in overlapping
+        // tiles along the long side instead, then merge boxes the overlaps saw twice.
+        val vertical = srcH >= srcW
+        val tileLen = (shortSide * TILE_LENGTH_RATIO).roundToInt()
+        val stride = (tileLen * (1f - TILE_OVERLAP)).roundToInt().coerceAtLeast(1)
+        val boxes = ArrayList<Rect>()
+        var start = 0
+        while (true) {
+            val end = min(start + tileLen, longSide)
+            val tile = if (vertical) {
+                Bitmap.createBitmap(bitmap, 0, start, srcW, end - start)
+            } else {
+                Bitmap.createBitmap(bitmap, start, 0, end - start, srcH)
+            }
+            try {
+                detectTile(tile).forEach { r ->
+                    if (vertical) r.offset(0, start) else r.offset(start, 0)
+                    boxes += r
+                }
+            } finally {
+                if (tile !== bitmap) tile.recycle()
+            }
+            if (end >= longSide) break
+            start = min(start + stride, longSide - tileLen)
+        }
+        val merged = mergeOverlapping(boxes)
+        tlog(TAG) { "CTD tiled ${srcW}x$srcH: ${boxes.size} boxes → ${merged.size} after merge" }
+        return merged
+    }
+
+    /** Union boxes that cover mostly the same ink (seen by two overlapping tiles). */
+    private fun mergeOverlapping(input: List<Rect>): List<Rect> {
+        val boxes = input.map { Rect(it) }.toMutableList()
+        var changed = true
+        while (changed) {
+            changed = false
+            outer@ for (i in boxes.indices) {
+                for (j in i + 1 until boxes.size) {
+                    val a = boxes[i]
+                    val b = boxes[j]
+                    val inter = Rect()
+                    if (!inter.setIntersect(a, b)) continue
+                    val smaller = min(a.width().toLong() * a.height(), b.width().toLong() * b.height())
+                    if (smaller > 0 && inter.width().toLong() * inter.height() >= TILE_MERGE_OVERLAP * smaller) {
+                        a.union(b)
+                        boxes.removeAt(j)
+                        changed = true
+                        break@outer
+                    }
+                }
+            }
+        }
+        return boxes
+    }
+
+    private fun detectTile(bitmap: Bitmap): List<Rect> {
+        val srcW = bitmap.width
+        val srcH = bitmap.height
 
         // Letterbox, top-left aligned (content at origin, pad on right/bottom)
         // so box coords invert as simply `coord / scale` with no pad offset —
@@ -293,6 +356,17 @@ internal class CtdDetector private constructor(
         private const val DB_BOX_THRESH = 0.6f
         private const val DB_UNCLIP_RATIO = 1.5f
         private const val DB_MIN_SIZE = 3
+
+        // Tile pages whose long side exceeds this × the short side.
+        private const val TILE_ASPECT = 1.8f
+
+        // Tile length along the long side (× the short side), and how much
+        // neighbouring tiles overlap so a line cut by one edge is whole in the other.
+        private const val TILE_LENGTH_RATIO = 1.4f
+        private const val TILE_OVERLAP = 0.3f
+
+        // Boxes from neighbouring tiles overlapping this much (of the smaller) are one.
+        private const val TILE_MERGE_OVERLAP = 0.5f
 
         fun load(env: OrtEnvironment, modelPath: String): CtdDetector {
             val opts = OrtSession.SessionOptions().apply {

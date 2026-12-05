@@ -227,11 +227,12 @@ internal class OpusInferenceEngine private constructor(
                     prevDecResult = decOutputs
                 }
 
-                if (nextTokenId == tokenizer.eosId) break
-                outIds.add(nextTokenId)
-
+                // Close before the EOS break too: these leaked once per call.
                 inputIdsTensor.close()
                 useCacheTensor.close()
+
+                if (nextTokenId == tokenizer.eosId) break
+                outIds.add(nextTokenId)
             }
         } finally {
             if (prevDecResult !== encoderCacheResult) prevDecResult?.close()
@@ -245,38 +246,6 @@ internal class OpusInferenceEngine private constructor(
         val result = tokenizer.decode(outIds.toIntArray())
         tlog(TAG) { "decode: «$result»" }
         return result
-    }
-
-    private fun addPastKeyValues(
-        inputs: HashMap<String, OnnxTensor>,
-        decoderCache: Array<OnnxTensor>?,
-        encoderCache: Array<OnnxTensor>?,
-        srcLen: Int,
-        isFirstStep: Boolean,
-    ) {
-        for (layer in 0 until numLayers) {
-            val decKeyName = "past_key_values.$layer.decoder.key"
-            val decValName = "past_key_values.$layer.decoder.value"
-            val encKeyName = "past_key_values.$layer.encoder.key"
-            val encValName = "past_key_values.$layer.encoder.value"
-
-            if (isFirstStep || decoderCache == null) {
-                // Step 0: use_cache_branch=false → model computes encoder K/V
-                // fresh from encoder_hidden_states. Past tensors are unused on
-                // that branch; pass zero-sequence-length for ALL four, matching
-                // transformers.js convention. Passing a non-zero seq for the
-                // encoder side trips a reshape that's only valid when seq=0.
-                inputs[decKeyName] = emptyKvTensor(0)
-                inputs[decValName] = emptyKvTensor(0)
-                inputs[encKeyName] = emptyKvTensor(0)
-                inputs[encValName] = emptyKvTensor(0)
-            } else {
-                inputs[decKeyName] = decoderCache[layer * 2]
-                inputs[decValName] = decoderCache[layer * 2 + 1]
-                inputs[encKeyName] = encoderCache!![layer * 2]
-                inputs[encValName] = encoderCache[layer * 2 + 1]
-            }
-        }
     }
 
     private fun emptyKvTensor(seqLen: Int): OnnxTensor {

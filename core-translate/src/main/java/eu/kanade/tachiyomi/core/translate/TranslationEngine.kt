@@ -323,7 +323,20 @@ object TranslationEngine {
                 async {
                     val orientation = cluster.orientation
                     val sorted = cluster.lines.sortedInReadingOrder(orientation)
-                    val original = sorted.joinToString(separator = " ") { it.text }
+                    // Furigana read as their own thin lines would add each reading a
+                    // second time to the source ("本当ほんとう"). Keep them as masks only.
+                    val furigana = if (sourceLang == TranslateLanguage.JAPANESE) {
+                        sorted.furigana(orientation)
+                    } else {
+                        emptySet()
+                    }
+                    val textLines = sorted.filterNot { it in furigana }.ifEmpty { sorted }
+                    if (furigana.isNotEmpty()) {
+                        tlog(TAG) {
+                            "  cluster[$ci] furigana kept out of the text: ${furigana.joinToString { "「${it.text}」" }}"
+                        }
+                    }
+                    val original = SourceScript.joinLines(textLines.map { it.text }, sourceLang)
 
                     // Skip text that isn't in a source script we translate. All our
                     // sources are CJK, so a cluster with no CJK characters is not
@@ -565,6 +578,22 @@ object TranslationEngine {
             Orientation.VERTICAL -> sortedWith(compareByDescending<LineInfo> { it.box.left }.thenBy { it.box.top })
         }
 
+    /**
+     * Lines that look like furigana: kana-only and much thinner across the
+     * reading direction than the cluster's typical line.
+     */
+    private fun List<LineInfo>.furigana(orientation: Orientation): Set<LineInfo> {
+        if (size < 2) return emptySet()
+        fun LineInfo.thickness() = if (orientation == Orientation.VERTICAL) box.width() else box.height()
+        val median = map { it.thickness() }.sorted()[size / 2]
+        if (median <= 0) return emptySet()
+        return filterTo(HashSet()) { line ->
+            line.thickness() < FURIGANA_THICKNESS_RATIO * median &&
+                line.text.isNotBlank() &&
+                line.text.all { it.isWhitespace() || it in '\u3041'..'\u3096' || it in '\u30A1'..'\u30FC' }
+        }
+    }
+
     private fun List<LineInfo>.unionBox(): Rect {
         val first = first().box
         var l = first.left
@@ -625,6 +654,9 @@ object TranslationEngine {
     private const val TAG = "TranslationEngine"
     private const val MASK_INFLATE_RATIO = 0.12f
     private const val MASK_INFLATE_MIN_PX = 2
+
+    // A kana-only line thinner than this × the cluster's median line is furigana.
+    private const val FURIGANA_THICKNESS_RATIO = 0.6f
 
     // Cross-read detection: the column must be read vertically by ML Kit
     // (angle), and the sideways line must cover this fraction of its width
