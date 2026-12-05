@@ -1,3 +1,0 @@
-Rebased on upstream Mihon v0.21.2, including its new database schema. Translations, reviews and tracked series are carried over automatically on first launch.
-
-The page translation overlay isn't available with the new high quality renderer option.

@@ -1,0 +1,5 @@
+Rebased on upstream Mihon (latest main), including its new database schema. Translations, reviews and tracked series are carried over automatically on first launch.
+
+Better page translation: full-width punctuation no longer confuses OPUS-MT, Japanese lines are no longer split mid-word, furigana is left out of the source text, fewer false honorifics, and no faint outlines left where text was erased. Comic Text Detector now works on long webtoon strips.
+
+The page translation overlay isn't available with the high quality renderer option.
