@@ -790,8 +790,12 @@ class TranslationOverlayView @JvmOverloads constructor(
         val isHole = BooleanArray(w * h)
         val inkAccum = LongArray(4)
         for (hole in holes) markInkHoles(isHole, px, lum, region, hole, w, h, inkAccum)
-        // Grow the ink mask slightly to swallow anti-alias halo around glyphs.
-        dilateMask(isHole, w, h, INK_DILATE_PX)
+        // Grow the ink mask to swallow the anti-alias halo around glyphs. A fixed
+        // 1px left faint glyph outlines ("ghosts") on large lettering, so it
+        // scales with the glyph size (the holes' short side).
+        val glyph = holes.map { min(it.width(), it.height()) }.sorted().let { it[it.size / 2] }
+        val inkDilate = max(INK_DILATE_MIN_PX, (glyph * INK_DILATE_RATIO).toInt())
+        dilateMask(isHole, w, h, inkDilate)
 
         // Level 0: color channels + weight (1 = known, 0 = hole).
         var lvl = PyramidLevel(w, h)
@@ -1155,8 +1159,10 @@ class TranslationOverlayView @JvmOverloads constructor(
         // Safety cap on pyramid depth (a 4k page needs ~12 levels to reach 1px).
         private const val MAX_PYRAMID_LEVELS = 16
 
-        // Ink-mask tuning. Grow detected ink slightly to cover AA halo.
-        private const val INK_DILATE_PX = 1
+        // Ink-mask tuning. Grow detected ink to cover the AA halo: this fraction of
+        // the glyph size, and never less than the minimum.
+        private const val INK_DILATE_MIN_PX = 2
+        private const val INK_DILATE_RATIO = 0.06f
 
         // Below this box area, skip ink detection and just hole the whole box.
         private const val MIN_INK_BOX_AREA = 64

@@ -1,0 +1,5 @@
+-- No schema change. Exists so dev databases from the first upstream 0.21 merge, which numbered the fork's
+-- migrations 20-22 and so sit at this schema's old version without `extension_store.icon_url`, migrate once more:
+-- ForkSchemaBridge adds that column after any migration. The bridge tables are long gone everywhere else.
+DROP TABLE IF EXISTS fork_bridge_manga_translation;
+DROP TABLE IF EXISTS fork_bridge_track_review;

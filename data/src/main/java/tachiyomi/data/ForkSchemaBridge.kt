@@ -45,6 +45,17 @@ object ForkSchemaBridge : SqlSchema<QueryResult.AsyncValue<Unit>> {
             oldVersion
         }
         Database.Schema.migrate(driver, startVersion, newVersion, *callbacks).await()
+        addMissingExtensionStoreIcon(driver)
+    }
+
+    /**
+     * Unreleased dev builds of the first upstream 0.21 merge numbered the fork's migrations 20–22, before upstream
+     * took 20 for `extension_store.icon_url`. Their databases are already past 20, so that column never gets added.
+     * Their schema is otherwise the current one, so adding it is all they need.
+     */
+    private suspend fun addMissingExtensionStoreIcon(driver: SqlDriver) {
+        if ("icon_url" in columnsOf(driver, "extension_store")) return
+        driver.execute(null, "ALTER TABLE extension_store ADD COLUMN icon_url TEXT", 0).await()
     }
 
     private suspend fun isForkDatabase(driver: SqlDriver): Boolean {
