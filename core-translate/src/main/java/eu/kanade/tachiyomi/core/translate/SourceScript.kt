@@ -43,6 +43,53 @@ object SourceScript {
         return hint?.takeIf { it == "ja" || it == "zh" } ?: "zh"
     }
 
+    /**
+     * Join OCR'd lines of one bubble into a single source string for [lang].
+     *
+     * Japanese and Chinese don't use spaces and wrap mid-word, so their lines
+     * join with nothing; a space there splits a word for the translator (the
+     * OPUS tokenizer reads every space as a word boundary). The spaces OCR adds
+     * next to CJK glyphs are dropped for the same reason. A space stays only
+     * between two Latin/digit runs. Korean does space its words, so its lines
+     * join with a space.
+     */
+    fun joinLines(parts: List<String>, lang: String): String {
+        if (lang == "ko") return parts.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+        val sb = StringBuilder()
+        for (raw in parts) {
+            val part = dropSpacesNextToCjk(raw.trim())
+            if (part.isEmpty()) continue
+            if (sb.isNotEmpty() && !sb.last().isCjkLike() && !part.first().isCjkLike()) sb.append(' ')
+            sb.append(part)
+        }
+        return sb.toString()
+    }
+
+    private fun dropSpacesNextToCjk(text: String): String {
+        if (text.none { it.isWhitespace() }) return text
+        val sb = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (!c.isWhitespace()) {
+                sb.append(c)
+                i++
+                continue
+            }
+            var j = i
+            while (j < text.length && text[j].isWhitespace()) j++
+            val before = sb.lastOrNull()
+            val after = text.getOrNull(j)
+            val keep = before != null && after != null && !before.isCjkLike() && !after.isCjkLike()
+            if (keep) sb.append(' ')
+            i = j
+        }
+        return sb.toString()
+    }
+
+    /** Source-script glyphs plus CJK punctuation and full-width forms. */
+    private fun Char.isCjkLike(): Boolean = code.isSourceScript() || code in CJK_PUNCT || code in FULLWIDTH
+
     private fun Int.isSourceScript(): Boolean = this in KANA ||
         this in CJK_EXT_A ||
         this in CJK_IDEOGRAPHS ||
@@ -58,4 +105,6 @@ object SourceScript {
     private val HANGUL_SYLLABLES = 0xAC00..0xD7A3
     private val HANGUL_JAMO = 0x1100..0x11FF
     private val HANGUL_COMPAT_JAMO = 0x3130..0x318F
+    private val CJK_PUNCT = 0x3000..0x303F
+    private val FULLWIDTH = 0xFF00..0xFFEF
 }
