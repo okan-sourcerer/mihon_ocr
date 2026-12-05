@@ -590,8 +590,16 @@ object TranslationEngine {
 
     private fun List<LineInfo>.sortedInReadingOrder(orientation: Orientation): List<LineInfo> =
         when (orientation) {
-            Orientation.HORIZONTAL -> sortedWith(compareBy({ it.box.top }, { it.box.left }))
-            Orientation.VERTICAL -> sortedWith(compareByDescending<LineInfo> { it.box.left }.thenBy { it.box.top })
+            Orientation.HORIZONTAL -> sortedInBands(
+                across = { it.box.top..it.box.bottom },
+                along = { it.box.left },
+                bandsReversed = false,
+            )
+            Orientation.VERTICAL -> sortedInBands(
+                across = { it.box.left..it.box.right },
+                along = { it.box.top },
+                bandsReversed = true,
+            )
         }
 
     /**
