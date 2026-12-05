@@ -21,7 +21,7 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * OCR engine that detects text regions with Comic Text Detector (manga-trained,
- * language-agnostic, high recall) and recognizes each region with the active
+ * language-agnostic, high recall) and recognizes each region with the given
  * [TextRecognizer]. Detection finds the boxes; recognition reads them.
  *
  * Falls back to plain ML Kit detection+recognition whenever the CTD model isn't
@@ -37,16 +37,8 @@ internal class CtdOcrEngine : OcrEngine {
     /** Auto source-language classification + model-absent fallback use ML Kit. */
     private val mlKit = MlKitOcrEngine()
 
-    /** Reads each detected crop. Swappable (ML Kit default, PaddleOCR later). */
-    @Volatile
-    private var recognizer: TextRecognizer = MlKitRecognizer()
-
     /** Bundled reader used when the selected recognizer's model isn't installed. */
     private val fallbackRecognizer = MlKitRecognizer()
-
-    override fun setRecognizer(recognizer: TextRecognizer) {
-        this.recognizer = recognizer
-    }
 
     private val ortEnv: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
 
@@ -110,16 +102,16 @@ internal class CtdOcrEngine : OcrEngine {
         state.value = ModelState.NotInstalled
     }
 
-    override suspend fun recognize(bitmap: Bitmap, sourceLang: String?): OcrResult? {
+    override suspend fun recognize(bitmap: Bitmap, sourceLang: String?, recognizer: TextRecognizer): OcrResult? {
         val det = loadedDetectorOrNull()
-            ?: return mlKit.recognize(bitmap, sourceLang) // model not ready → plain ML Kit
+            ?: return mlKit.recognize(bitmap, sourceLang, fallbackRecognizer) // model not ready → plain ML Kit
 
         // Resolve recognition language: pinned, or one ML Kit full-image pass to
         // classify script (CTD detection itself is language-agnostic).
         val lang = if (sourceLang != null && sourceLang != TranslationEngine.SOURCE_AUTO) {
             sourceLang
         } else {
-            mlKit.recognize(bitmap, sourceLang)?.sourceLang ?: return null
+            mlKit.recognize(bitmap, sourceLang, fallbackRecognizer)?.sourceLang ?: return null
         }
 
         val boxes = det.detect(bitmap)
@@ -128,12 +120,11 @@ internal class CtdOcrEngine : OcrEngine {
         // If the selected recognizer can't serve this language (e.g. PaddleOCR
         // model not downloaded), read the crops with bundled ML Kit instead of
         // returning blank — the page still translates, just without the upgrade.
-        val selected = recognizer
-        val rec = if (selected.isReady(lang)) {
-            selected
+        val rec = if (recognizer.isReady(lang)) {
+            recognizer
         } else {
-            tlog(TAG) { "recognizer ${selected.id} not ready for '$lang' → ML Kit fallback" }
-            TranslationEngine.reportRecognizerFallback(selected.id, lang)
+            tlog(TAG) { "recognizer ${recognizer.id} not ready for '$lang' → ML Kit fallback" }
+            TranslationEngine.reportRecognizerFallback(recognizer.id, lang)
             fallbackRecognizer
         }
         val lines = ArrayList<LineInfo>()

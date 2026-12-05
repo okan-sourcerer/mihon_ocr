@@ -29,20 +29,15 @@ internal interface OcrEngine {
 
     /**
      * Recognize lines on [bitmap]. [sourceLang] forces a language ("ja"/"ko"/
-     * "zh") or, when null/auto, lets the engine detect it. Returns null when
+     * "zh") or, when null/auto, lets the engine detect it. Engines that compose
+     * a detector with a recognizer ([CtdOcrEngine]) read each detected region
+     * with [recognizer]; fused engines (ML Kit) ignore it. Returns null when
      * nothing was recognized.
      */
-    suspend fun recognize(bitmap: Bitmap, sourceLang: String?): OcrResult?
+    suspend fun recognize(bitmap: Bitmap, sourceLang: String?, recognizer: TextRecognizer): OcrResult?
 
     /** Bind an application context (for model storage paths). Default no-op. */
     fun bind(context: Context) {}
-
-    /**
-     * Set the [TextRecognizer] used to read detected crops. Only meaningful for
-     * engines that compose a detector + recognizer ([CtdOcrEngine]); fused
-     * engines (ML Kit) ignore it. Default no-op.
-     */
-    fun setRecognizer(recognizer: TextRecognizer) {}
 
     /** Observable model state for the management UI. Default: always ready. */
     fun stateFlow(): StateFlow<ModelState> = ALWAYS_READY

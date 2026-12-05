@@ -82,15 +82,3 @@ internal interface TextRecognizer {
     /** Delete every downloaded model for this recognizer and reset states. */
     suspend fun clearAll() {}
 }
-
-/**
- * Public, app-facing descriptor of a selectable text recognizer (for the
- * picker UI). [downloadable] is true for recognizers backed by per-language
- * models the user must fetch (PaddleOCR) — the settings screen shows
- * download/delete rows for those.
- */
-data class RecognizerInfo(
-    val id: String,
-    val displayName: String,
-    val downloadable: Boolean = false,
-)

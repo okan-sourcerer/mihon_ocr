@@ -1,6 +1,5 @@
 package eu.kanade.presentation.more.settings.screen
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -24,9 +23,8 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.core.translate.ModelState
 import eu.kanade.tachiyomi.core.translate.TranslationEngine
-import eu.kanade.tachiyomi.core.translate.TranslationProvider
 import eu.kanade.tachiyomi.core.translate.ocr.OcrEngineInfo
-import eu.kanade.tachiyomi.core.translate.ocr.RecognizerInfo
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
@@ -38,6 +36,7 @@ import mihon.icons.materialsymbols.rounded.Delete
 import mihon.icons.materialsymbols.rounded.Download
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.collectAsState as collectPreferenceAsState
 
 @Serializable
 data object SettingsTranslateScreen : SearchableSettings {
@@ -52,50 +51,17 @@ data object SettingsTranslateScreen : SearchableSettings {
     override fun getPreferences(): List<Preference> {
         val context = LocalContext.current
         val readerPref = remember { context.appGraph.readerPreferences }
-        val providers = TranslationEngine.availableProviders
 
-        // Reconcile each provider's + recognizer's state with what's actually
-        // installed when the screen opens (e.g. downloaded in a prior session).
+        // Reconcile model states with what's actually installed when the screen
+        // opens (e.g. downloaded in a prior session).
         LaunchedEffect(Unit) {
-            providers.forEach { runCatching { it.refreshInstalledState(TARGET) } }
-            TranslationEngine.availableRecognizers.forEach {
-                runCatching { TranslationEngine.refreshRecognizerState(it.id) }
-            }
+            TranslationEngine.availableProviders.forEach { runCatching { it.refreshInstalledState(TARGET) } }
+            TranslationEngine.refreshRecognizerStates()
         }
 
-        val activeModel = Preference.PreferenceItem.ListPreference(
-            preference = readerPref.translateProviderId,
-            entries = providers.associate { it.id to it.displayName }.toImmutableMap(),
-            title = stringResource(MR.strings.translate_pref_active_model),
-            onValueChanged = { id ->
-                TranslationEngine.setActiveProvider(id)
-                true
-            },
-        )
-
-        val detector = Preference.PreferenceItem.ListPreference(
-            preference = readerPref.translateDetectorId,
-            entries = TranslationEngine.availableOcrEngines
-                .associate { it.id to it.displayName }
-                .toImmutableMap(),
-            title = stringResource(MR.strings.translate_pref_detector),
-            onValueChanged = { id ->
-                TranslationEngine.setActiveOcr(id)
-                true
-            },
-        )
-
-        val recognizer = Preference.PreferenceItem.ListPreference(
-            preference = readerPref.translateRecognizerId,
-            entries = TranslationEngine.availableRecognizers
-                .associate { it.id to it.displayName }
-                .toImmutableMap(),
-            title = stringResource(MR.strings.translate_pref_recognizer),
-            onValueChanged = { id ->
-                TranslationEngine.setActiveRecognizer(id)
-                true
-            },
-        )
+        val languageGroups = TranslationEngine.SUPPORTED_SOURCE_LANGS.map { lang ->
+            languageGroup(readerPref, lang)
+        }
 
         val keepHonorifics = Preference.PreferenceItem.SwitchPreference(
             preference = readerPref.translateKeepHonorifics,
@@ -113,131 +79,85 @@ data object SettingsTranslateScreen : SearchableSettings {
             subtitle = stringResource(MR.strings.translate_pref_info_auto_summary),
         )
 
-        val providerGroups = providers.map { provider ->
-            val hint = providerHint(provider.id)
-            val items = buildList<Preference.PreferenceItem<out Any, out Any>> {
-                // A short description with the approximate model size.
-                if (hint != null) {
-                    add(
-                        Preference.PreferenceItem.CustomPreference(title = "") {
-                            ProviderDescription(hint)
-                        },
-                    )
-                }
-                if (provider.supportedSources.isEmpty()) {
-                    add(
-                        Preference.PreferenceItem.InfoPreference(
-                            stringResource(MR.strings.translate_provider_no_models),
-                        ),
-                    )
-                } else {
-                    provider.supportedSources.forEach { source ->
-                        add(
-                            Preference.PreferenceItem.CustomPreference(title = source) {
-                                ModelRow(provider, source)
-                            },
-                        )
-                    }
-                }
-            }
-            Preference.PreferenceGroup(
-                title = provider.displayName,
-                preferenceItems = items.toImmutableList(),
-            )
-        }
-
-        // A manage (download/delete) group for each OCR engine that has a model.
-        val detectorGroups = TranslationEngine.availableOcrEngines
+        // The detector model is shared by every language whose text reader uses it,
+        // so it is managed here rather than deleted with one language.
+        val detectorRows = TranslationEngine.availableOcrEngines
             .filter { it.downloadable }
             .map { engine ->
-                Preference.PreferenceGroup(
-                    title = engine.displayName,
-                    preferenceItems = persistentListOf(
-                        Preference.PreferenceItem.CustomPreference(title = engine.id) {
-                            OcrModelRow(engine)
-                        },
-                    ),
-                )
+                Preference.PreferenceItem.CustomPreference(title = engine.id) {
+                    OcrModelRow(engine)
+                }
             }
 
-        // A manage (download/delete) group per downloadable recognizer (Paddle),
-        // with one row per supported source language.
-        val recognizerGroups = TranslationEngine.availableRecognizers
-            .filter { it.downloadable }
-            .map { rec ->
-                Preference.PreferenceGroup(
-                    title = rec.displayName,
-                    preferenceItems = TranslationEngine.recognizerSupportedLangs(rec.id)
-                        .map { source ->
-                            Preference.PreferenceItem.CustomPreference(title = source) {
-                                RecognizerModelRow(rec, source)
-                            } as Preference.PreferenceItem<out Any, out Any>
-                        }
-                        .toImmutableList(),
-                )
-            }
+        val sharedGroup = Preference.PreferenceGroup(
+            title = stringResource(MR.strings.translate_group_all_languages),
+            preferenceItems = (detectorRows + keepHonorifics + autoTranslateInfo).toImmutableList(),
+        )
 
-        return listOf(activeModel, detector, recognizer, keepHonorifics, autoTranslateInfo) +
-            detectorGroups + recognizerGroups + providerGroups
+        return languageGroups + sharedGroup
     }
 
     @Composable
-    private fun RecognizerModelRow(recognizer: RecognizerInfo, source: String) {
-        val scope = rememberCoroutineScope()
-        val state by TranslationEngine.recognizerModelState(recognizer.id, source).collectAsState()
+    private fun languageGroup(readerPref: ReaderPreferences, lang: String): Preference.PreferenceGroup {
+        val textReaderPref = remember(lang) { readerPref.translateTextReader(lang) }
+        val providerPref = remember(lang) { readerPref.translateProvider(lang) }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = langName(source), style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    text = statusLabel(state, source),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (state is ModelState.Failed) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
-            when (val s = state) {
-                is ModelState.Downloading -> {
-                    if (s.progress in 0f..1f) {
-                        LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.width(96.dp))
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.width(96.dp))
-                    }
-                }
-                ModelState.Ready -> {
-                    IconButton(onClick = {
-                        scope.launch {
-                            runCatching { TranslationEngine.deleteRecognizerModel(recognizer.id, source) }
-                        }
-                    }) {
-                        Icon(
-                            imageVector = MaterialSymbols.Rounded.Delete,
-                            contentDescription = stringResource(MR.strings.action_delete),
-                        )
-                    }
-                }
-                else -> {
-                    IconButton(onClick = {
-                        scope.launch {
-                            runCatching { TranslationEngine.ensureRecognizerModel(recognizer.id, source) }
-                        }
-                    }) {
-                        Icon(
-                            imageVector = MaterialSymbols.Rounded.Download,
-                            contentDescription = stringResource(MR.strings.action_download),
-                        )
-                    }
-                }
-            }
+        val textReader = Preference.PreferenceItem.ListPreference(
+            preference = textReaderPref,
+            entries = TranslationEngine.textReadersFor(lang)
+                .associate { it.id to it.displayName }
+                .toImmutableMap(),
+            title = stringResource(MR.strings.translate_pref_text_reader),
+            onValueChanged = { id ->
+                TranslationEngine.setTextReader(lang, id)
+                true
+            },
+        )
+
+        val providerHints = TranslationEngine.providersFor(lang).associate { it.id to providerHint(it.id) }
+        val translator = Preference.PreferenceItem.ListPreference(
+            preference = providerPref,
+            entries = TranslationEngine.providersFor(lang)
+                .associate { it.id to it.displayName }
+                .toImmutableMap(),
+            title = stringResource(MR.strings.translate_pref_translator),
+            subtitleProvider = { id, entries ->
+                listOfNotNull(entries[id], providerHints[id]).joinToString(" · ")
+            },
+            onValueChanged = { id ->
+                TranslationEngine.setProvider(lang, id)
+                true
+            },
+        )
+
+        val models = Preference.PreferenceItem.CustomPreference(title = "models_$lang") {
+            val textReaderId by textReaderPref.collectPreferenceAsState()
+            val providerId by providerPref.collectPreferenceAsState()
+            LanguageModelRow(lang, choiceKey = textReaderId to providerId)
         }
+
+        return Preference.PreferenceGroup(
+            title = langName(lang),
+            preferenceItems = persistentListOf(textReader, translator, models),
+        )
+    }
+
+    /**
+     * Download state of everything [lang]'s text reader and translator need.
+     * [choiceKey] changes whenever either choice does, so the state is rebuilt.
+     */
+    @Composable
+    private fun LanguageModelRow(lang: String, choiceKey: Any) {
+        val scope = rememberCoroutineScope()
+        val stateFlow = remember(choiceKey) { TranslationEngine.languageState(lang, TARGET) }
+        val state by stateFlow.collectAsState(initial = ModelState.NotInstalled)
+
+        ModelRow(
+            label = statusLabel(state, langName(lang)),
+            state = state,
+            onDownload = { scope.launch { runCatching { TranslationEngine.ensureLanguage(lang, TARGET) } } },
+            onDelete = { scope.launch { TranslationEngine.deleteLanguage(lang, TARGET) } },
+        )
     }
 
     @Composable
@@ -245,46 +165,51 @@ data object SettingsTranslateScreen : SearchableSettings {
         val scope = rememberCoroutineScope()
         val state by TranslationEngine.ocrModelState(engine.id).collectAsState()
 
+        ModelRow(
+            label = "${engine.displayName}: ${statusLabel(state, engine.displayName)}",
+            state = state,
+            onDownload = { scope.launch { runCatching { TranslationEngine.ensureOcrModel(engine.id) } } },
+            onDelete = { scope.launch { runCatching { TranslationEngine.deleteOcrModel(engine.id) } } },
+        )
+    }
+
+    @Composable
+    private fun ModelRow(label: String, state: ModelState, onDownload: () -> Unit, onDelete: () -> Unit) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = engine.displayName, style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    text = ocrStatusLabel(state, engine.displayName),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (state is ModelState.Failed) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
-            when (val s = state) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (state is ModelState.Failed) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.weight(1f),
+            )
+            when (state) {
                 is ModelState.Downloading -> {
-                    if (s.progress in 0f..1f) {
-                        LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.width(96.dp))
+                    if (state.progress in 0f..1f) {
+                        LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.width(96.dp))
                     } else {
                         LinearProgressIndicator(modifier = Modifier.width(96.dp))
                     }
                 }
                 ModelState.Ready -> {
-                    IconButton(onClick = {
-                        scope.launch { runCatching { TranslationEngine.deleteOcrModel(engine.id) } }
-                    }) {
+                    IconButton(onClick = onDelete) {
                         Icon(
                             imageVector = MaterialSymbols.Rounded.Delete,
                             contentDescription = stringResource(MR.strings.action_delete),
                         )
                     }
                 }
+                // NotInstalled or Failed → offer (re)download.
                 else -> {
-                    IconButton(onClick = {
-                        scope.launch { runCatching { TranslationEngine.ensureOcrModel(engine.id) } }
-                    }) {
+                    IconButton(onClick = onDownload) {
                         Icon(
                             imageVector = MaterialSymbols.Rounded.Download,
                             contentDescription = stringResource(MR.strings.action_download),
@@ -296,7 +221,7 @@ data object SettingsTranslateScreen : SearchableSettings {
     }
 
     @Composable
-    private fun ocrStatusLabel(state: ModelState, name: String): String = when (state) {
+    private fun statusLabel(state: ModelState, name: String): String = when (state) {
         ModelState.NotInstalled -> stringResource(MR.strings.translate_status_not_installed)
         is ModelState.Downloading ->
             if (state.progress in 0f..1f) {
@@ -309,93 +234,11 @@ data object SettingsTranslateScreen : SearchableSettings {
     }
 
     @Composable
-    private fun ProviderDescription(text: String) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-    }
-
-    @Composable
     private fun providerHint(id: String): String? = when (id) {
         "mlkit" -> stringResource(MR.strings.translate_provider_hint_mlkit)
         "opus" -> stringResource(MR.strings.translate_provider_hint_opus)
         "opus-light" -> stringResource(MR.strings.translate_provider_hint_opus_light)
-        "nllb" -> stringResource(MR.strings.translate_provider_hint_nllb)
         else -> null
-    }
-
-    @Composable
-    private fun ModelRow(provider: TranslationProvider, source: String) {
-        val scope = rememberCoroutineScope()
-        val state by provider.stateFor(source, TARGET).collectAsState()
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = langName(source), style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    text = statusLabel(state, source),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (state is ModelState.Failed) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
-            when (val s = state) {
-                is ModelState.Downloading -> {
-                    if (s.progress in 0f..1f) {
-                        LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.width(96.dp))
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.width(96.dp))
-                    }
-                }
-                ModelState.Ready -> {
-                    IconButton(
-                        onClick = { scope.launch { runCatching { provider.deleteModel(source, TARGET) } } },
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbols.Rounded.Delete,
-                            contentDescription = stringResource(MR.strings.action_delete),
-                        )
-                    }
-                }
-                // NotInstalled or Failed → offer (re)download.
-                else -> {
-                    IconButton(
-                        onClick = { scope.launch { runCatching { provider.ensureModel(source, TARGET) } } },
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbols.Rounded.Download,
-                            contentDescription = stringResource(MR.strings.action_download),
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun statusLabel(state: ModelState, source: String): String = when (state) {
-        ModelState.NotInstalled -> stringResource(MR.strings.translate_status_not_installed)
-        is ModelState.Downloading ->
-            if (state.progress in 0f..1f) {
-                "${(state.progress * 100).toInt()}%"
-            } else {
-                stringResource(MR.strings.translate_action_downloading)
-            }
-        ModelState.Ready -> stringResource(MR.strings.translate_status_ready)
-        is ModelState.Failed -> stringResource(MR.strings.translate_status_failed, langName(source))
     }
 
     @Composable

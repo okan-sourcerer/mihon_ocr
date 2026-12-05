@@ -212,12 +212,6 @@ class ReaderActivity : BaseActivity() {
 
         super.onCreate(savedInstanceState)
 
-        // Restore the user's translate-provider and OCR-detector choices.
-        TranslationEngine.setActiveProvider(readerPreferences.translateProviderId.get())
-        TranslationEngine.setActiveOcr(readerPreferences.translateDetectorId.get())
-        TranslationEngine.setActiveRecognizer(readerPreferences.translateRecognizerId.get())
-        TranslationEngine.setKeepHonorifics(readerPreferences.translateKeepHonorifics.get())
-
         setComposeContent {
             val state by viewModel.state.collectAsState()
             val general by settingsViewModel.general.collectAsState()
@@ -464,9 +458,7 @@ class ReaderActivity : BaseActivity() {
                         toast(stringResource(MR.strings.translate_model_missing, translateLangName(event.sourceLang)))
                     }
                     is ReaderViewModel.Event.RecognizerModelMissing -> {
-                        val name = TranslationEngine.availableRecognizers
-                            .firstOrNull { it.id == event.recognizerId }?.displayName
-                            ?: event.recognizerId
+                        val name = TranslationEngine.recognizerDisplayName(event.recognizerId)
                         toast(stringResource(MR.strings.translate_recognizer_missing, name))
                     }
                     is ReaderViewModel.Event.SavedImage -> {
@@ -822,15 +814,15 @@ class ReaderActivity : BaseActivity() {
         applyTranslateState(nowEnabled)
     }
 
-    private fun needsModelDownloadDialog(): Boolean {
-        val provider = TranslationEngine.activeProvider.value
-        return when (provider.id) {
-            "mlkit" -> !readerPreferences.translateModelsConsented.get()
-            else -> listOf("ja", "ko", "zh").any { src ->
+    private fun needsModelDownloadDialog(): Boolean =
+        TranslationEngine.SUPPORTED_SOURCE_LANGS.any { src ->
+            val provider = TranslationEngine.providerFor(src)
+            if (provider.autoDownloads) {
+                !readerPreferences.translateModelsConsented.get()
+            } else {
                 provider.stateFor(src, "en").value !is eu.kanade.tachiyomi.core.translate.ModelState.Ready
             }
         }
-    }
 
     private fun applyTranslateState(nowEnabled: Boolean) {
         when (val current = viewer) {

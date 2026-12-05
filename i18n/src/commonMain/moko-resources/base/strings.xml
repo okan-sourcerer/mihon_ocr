@@ -930,20 +930,18 @@
     <string name="translate_provider_hint_mlkit">On-device, ~30 MB/pair, fast, lower quality</string>
     <string name="translate_provider_hint_opus">~400 MB/pair, better quality</string>
     <string name="translate_provider_hint_opus_light">~150 MB/pair, smaller and faster, slight quality drop</string>
-    <string name="translate_provider_hint_nllb">Not implemented yet (~600 MB total, higher quality, slower)</string>
     <string name="translate_lang_japanese">Japanese</string>
     <string name="translate_lang_korean">Korean</string>
     <string name="translate_lang_chinese">Chinese</string>
     <string name="translate_settings_title">Translation</string>
     <string name="translate_settings_summary">Manage on-device translation models</string>
-    <string name="translate_pref_active_model">Active model</string>
-    <string name="translate_pref_detector">Text detector</string>
-    <string name="translate_pref_recognizer">Text recognizer</string>
+    <string name="translate_pref_text_reader">Read text with</string>
+    <string name="translate_pref_translator">Translate with</string>
+    <string name="translate_group_all_languages">All languages</string>
     <string name="translate_recognizer_missing">%1$s model not installed — using ML Kit. Download it in Settings → Translation.</string>
     <string name="translate_pref_keep_honorifics">Keep honorifics</string>
     <string name="translate_pref_keep_honorifics_summary">Show honorifics like -san, -kun, sunbae, oppa as romanized text instead of translating them</string>
     <string name="translate_status_not_installed">Not installed</string>
-    <string name="translate_provider_no_models">No downloadable models</string>
 
     <!-- Updates -->
     <string name="updating_library">Updating library</string>

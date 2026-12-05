@@ -23,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.core.translate.ModelState
 import eu.kanade.tachiyomi.core.translate.TranslationEngine
-import eu.kanade.tachiyomi.core.translate.TranslationProvider
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -51,7 +50,6 @@ fun TranslationDownloadDialog(
 ) {
     if (!visible) return
 
-    val provider = TranslationEngine.activeProvider.collectAsState().value
     var downloading by remember { mutableStateOf(false) }
     val target = LANG_ENGLISH
     val sources = remember { listOf(LANG_JAPANESE, LANG_KOREAN, LANG_CHINESE) }
@@ -66,7 +64,7 @@ fun TranslationDownloadDialog(
             if (!downloading) {
                 Text(stringResource(MR.strings.translate_download_dialog_body))
             } else {
-                DownloadProgressColumn(provider = provider, sources = sources, target = target)
+                DownloadProgressColumn(sources = sources, target = target)
             }
         },
         confirmButton = {
@@ -96,10 +94,10 @@ fun TranslationDownloadDialog(
     )
 
     if (downloading) {
-        LaunchedEffect(provider.id) {
+        LaunchedEffect(Unit) {
             coroutineScope {
                 sources.map { src ->
-                    async { runCatching { provider.ensureModel(src, target) } }
+                    async { runCatching { TranslationEngine.ensureLanguage(src, target) } }
                 }.awaitAll()
             }
             onConfirmed()
@@ -114,13 +112,12 @@ private const val LANG_CHINESE = "zh"
 
 @Composable
 private fun DownloadProgressColumn(
-    provider: TranslationProvider,
     sources: List<String>,
     target: String,
 ) {
     // Combine the per-language state flows so progress updates per row.
-    val statesFlow = remember(provider.id) {
-        combine(sources.map { provider.stateFor(it, target) }) { it.toList() }
+    val statesFlow = remember {
+        combine(sources.map { TranslationEngine.languageState(it, target) }) { it.toList() }
     }
     val states by statesFlow.collectAsState(initial = sources.map { ModelState.NotInstalled })
 

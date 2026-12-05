@@ -11,9 +11,10 @@ import eu.kanade.tachiyomi.core.translate.ocr.MlKitOcrEngine
 import eu.kanade.tachiyomi.core.translate.ocr.MlKitRecognizer
 import eu.kanade.tachiyomi.core.translate.ocr.OcrEngine
 import eu.kanade.tachiyomi.core.translate.ocr.OcrEngineInfo
+import eu.kanade.tachiyomi.core.translate.ocr.OcrResult
 import eu.kanade.tachiyomi.core.translate.ocr.Orientation
 import eu.kanade.tachiyomi.core.translate.ocr.PaddleRecognizer
-import eu.kanade.tachiyomi.core.translate.ocr.RecognizerInfo
+import eu.kanade.tachiyomi.core.translate.ocr.TextReader
 import eu.kanade.tachiyomi.core.translate.ocr.TextRecognizer
 import eu.kanade.tachiyomi.core.translate.ocr.isOrientationAmbiguous
 import eu.kanade.tachiyomi.core.translate.provider.MlKitTranslationProvider
@@ -23,13 +24,14 @@ import eu.kanade.tachiyomi.core.translate.provider.opus.OpusVariant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -89,40 +91,86 @@ object TranslationEngine {
 
     // ─── OCR engine (text detection + recognition) ──────────────────────────
     private val ocrEngines: List<OcrEngine> = listOf(MlKitOcrEngine(), CtdOcrEngine())
-    private val activeOcrEngine = MutableStateFlow(ocrEngines.first())
 
-    /** Selectable OCR engines for the detector picker UI. */
+    /** OCR engines, for the model management UI. */
     val availableOcrEngines: List<OcrEngineInfo> =
         ocrEngines.map { OcrEngineInfo(it.id, it.displayName, it.hasModel) }
 
-    fun setActiveOcr(id: String) {
-        val match = ocrEngines.firstOrNull { it.id == id } ?: return
-        if (match.id != activeOcrEngine.value.id) {
-            tlog(TAG) { "active OCR → ${match.id}" }
-            activeOcrEngine.value = match
-        }
-    }
-
     // ─── Text recognizer (reads detected crops; composed by split OCR engines) ──
     private val recognizers: List<TextRecognizer> = listOf(MlKitRecognizer(), PaddleRecognizer())
-    private val activeRecognizer = MutableStateFlow(recognizers.first())
 
-    /** Selectable recognizers for the recognizer picker UI. */
-    val availableRecognizers: List<RecognizerInfo> =
-        recognizers.map { RecognizerInfo(it.id, it.displayName, it.supportedLangs.isNotEmpty()) }
+    private fun ocrEngine(id: String): OcrEngine = ocrEngines.first { it.id == id }
 
-    fun setActiveRecognizer(id: String) {
-        val match = recognizers.firstOrNull { it.id == id } ?: return
-        if (match.id != activeRecognizer.value.id) {
-            tlog(TAG) { "active recognizer → ${match.id}" }
-            activeRecognizer.value = match
+    private fun recognizer(id: String): TextRecognizer = recognizers.first { it.id == id }
+
+    fun recognizerDisplayName(id: String): String = recognizers.firstOrNull { it.id == id }?.displayName ?: id
+
+    // ─── Per-language choices ───────────────────────────────────────────────
+    private val textReaders = ConcurrentHashMap<String, TextReader>()
+    private val providers = ConcurrentHashMap<String, TranslationProvider>()
+
+    /** Text readers that can read [lang]. */
+    fun textReadersFor(lang: String): List<TextReader> =
+        TextReader.entries.filter { reader ->
+            val rec = recognizer(reader.recognizerId)
+            rec.autoDownloads || lang in rec.supportedLangs
         }
-        ocrEngines.forEach { it.setRecognizer(match) }
+
+    fun textReaderFor(lang: String): TextReader = textReaders[lang] ?: TextReader.MLKIT
+
+    fun setTextReader(lang: String, id: String) {
+        val match = textReadersFor(lang).firstOrNull { it.id == id } ?: return
+        if (textReaders.put(lang, match) != match) tlog(TAG) { "text reader for $lang → ${match.id}" }
     }
 
-    /** Source languages recognizer [id] offers downloadable models for. */
-    fun recognizerSupportedLangs(id: String): List<String> =
-        recognizers.firstOrNull { it.id == id }?.supportedLangs ?: emptyList()
+    /** Translators that have a model for [lang]. */
+    fun providersFor(lang: String): List<TranslationProvider> =
+        availableProviders.filter { lang in it.supportedSources }
+
+    fun providerFor(lang: String): TranslationProvider = providers[lang] ?: availableProviders.first()
+
+    fun setProvider(lang: String, id: String) {
+        val match = providersFor(lang).firstOrNull { it.id == id } ?: return
+        if (providers.put(lang, match) != match) tlog(TAG) { "translator for $lang → ${match.id}" }
+    }
+
+    /**
+     * Combined model state of everything [lang]'s current text reader and
+     * translator need, for the per-language row in the management UI.
+     */
+    fun languageState(lang: String, target: String): Flow<ModelState> {
+        val reader = textReaderFor(lang)
+        val rec = recognizer(reader.recognizerId)
+        val states = buildList {
+            add(ocrEngine(reader.detectorId).stateFlow())
+            add(rec.stateFor(lang))
+            add(providerFor(lang).stateFor(lang, target))
+        }
+        return combine(states) { it.toList().combined() }
+    }
+
+    /** Downloads every model [lang]'s current text reader and translator need. */
+    suspend fun ensureLanguage(lang: String, target: String) {
+        val reader = textReaderFor(lang)
+        ocrEngine(reader.detectorId).ensureModel()
+        recognizer(reader.recognizerId).ensureModel(lang)
+        providerFor(lang).ensureModel(lang, target)
+    }
+
+    /**
+     * Deletes [lang]'s models from every translator and recognizer, not only
+     * the current choices, so switching engines leaves nothing behind. The
+     * shared detector model stays.
+     */
+    suspend fun deleteLanguage(lang: String, target: String) {
+        availableProviders.forEach { runCatching { it.deleteModel(lang, target) } }
+        recognizers.forEach { runCatching { it.deleteModel(lang) } }
+    }
+
+    private fun List<ModelState>.combined(): ModelState =
+        firstOrNull { it is ModelState.Failed }
+            ?: filterIsInstance<ModelState.Downloading>().minByOrNull { it.progress }
+            ?: if (all { it is ModelState.Ready }) ModelState.Ready else ModelState.NotInstalled
 
     /** Emitted when the selected recognizer's model is missing and a page fell back to ML Kit. */
     data class RecognizerFallback(val recognizerId: String, val lang: String)
@@ -135,29 +183,15 @@ object TranslationEngine {
         _recognizerFallbacks.tryEmit(RecognizerFallback(recognizerId, lang))
     }
 
-    /** Observable model state for recognizer [id] + [lang] (management UI). */
-    fun recognizerModelState(id: String, lang: String): StateFlow<ModelState> =
-        (recognizers.firstOrNull { it.id == id } ?: recognizers.first()).stateFor(lang)
-
-    suspend fun ensureRecognizerModel(id: String, lang: String) {
-        recognizers.firstOrNull { it.id == id }?.ensureModel(lang)
-    }
-
-    suspend fun deleteRecognizerModel(id: String, lang: String) {
-        recognizers.firstOrNull { it.id == id }?.deleteModel(lang)
-    }
-
-    suspend fun refreshRecognizerState(id: String) {
-        recognizers.firstOrNull { it.id == id }?.refreshInstalledState()
+    /** Re-reads which recognizer models are on disk (when the management UI opens). */
+    suspend fun refreshRecognizerStates() {
+        recognizers.forEach { runCatching { it.refreshInstalledState() } }
     }
 
     /** Bind OCR engines + recognizers to an app context (call at startup). */
     fun bindOcr(context: Context) {
         recognizers.forEach { it.bind(context) }
-        ocrEngines.forEach {
-            it.bind(context)
-            it.setRecognizer(activeRecognizer.value)
-        }
+        ocrEngines.forEach { it.bind(context) }
     }
 
     /** Observable model state for the OCR engine [id] (for the detector UI). */
@@ -172,29 +206,12 @@ object TranslationEngine {
         ocrEngines.firstOrNull { it.id == id }?.deleteModel()
     }
 
-    /** True if the active OCR engine still needs its model downloaded. */
-    fun ocrNeedsDownload(id: String): Boolean =
-        (ocrEngines.firstOrNull { it.id == id })?.let {
-            it.stateFlow().value !is ModelState.Ready
-        } ?: false
-
     val availableProviders: List<TranslationProvider> = listOf(
         MlKitTranslationProvider(),
         OpusMtTranslationProvider(OpusVariant.FP32),
         OpusMtTranslationProvider(OpusVariant.QUANTIZED),
         NllbTranslationProvider(),
     )
-
-    private val _activeProvider = MutableStateFlow(availableProviders.first())
-    val activeProvider: StateFlow<TranslationProvider> = _activeProvider.asStateFlow()
-
-    fun setActiveProvider(id: String) {
-        val match = availableProviders.firstOrNull { it.id == id } ?: return
-        if (match.id != _activeProvider.value.id) {
-            tlog(TAG) { "active provider → ${match.id}" }
-            _activeProvider.value = match
-        }
-    }
 
     // ─── Honorific preservation ─────────────────────────────────────────────
     @Volatile
@@ -223,11 +240,11 @@ object TranslationEngine {
     }
 
     /**
-     * Translate a raw string with the active provider. Used by cross-page
-     * bubble stitching to re-translate a merged source string.
+     * Translate a raw string with [sourceLang]'s translator. Used by cross-page
+     * bubble stitching and series info translation.
      */
     suspend fun translateText(text: String, sourceLang: String, targetLang: String): String =
-        translateProtected(_activeProvider.value, text, sourceLang, targetLang)
+        translateProtected(providerFor(sourceLang), text, sourceLang, targetLang)
 
     /** Total on-disk bytes used by all downloaded translation + OCR models. */
     suspend fun totalStorageBytes(): Long =
@@ -243,12 +260,12 @@ object TranslationEngine {
     }
 
     /**
-     * True if the active provider needs the user to download the model for
+     * True if [sourceLang]'s translator needs the user to download the model for
      * [sourceLang]→[targetLang] before it can translate. Always false for
      * providers that download on demand (ML Kit).
      */
     fun needsDownload(sourceLang: String, targetLang: String): Boolean {
-        val provider = _activeProvider.value
+        val provider = providerFor(sourceLang)
         return !provider.autoDownloads &&
             provider.stateFor(sourceLang, targetLang).value !is ModelState.Ready
     }
@@ -264,19 +281,18 @@ object TranslationEngine {
         targetLang: String,
         sourceLang: String? = null,
     ): List<TranslatedBlock> = withContext(Dispatchers.Default) {
-        val provider = _activeProvider.value
-        val ocr = activeOcrEngine.value
         tlog(TAG) {
             "─── translate request: ${bitmap.width}x${bitmap.height} → $targetLang " +
-                "(ocr=${ocr.id}, provider=${provider.id}, src=${sourceLang ?: SOURCE_AUTO}) ───"
+                "(src=${sourceLang ?: SOURCE_AUTO}) ───"
         }
-        val result = ocr.recognize(bitmap, sourceLang) ?: run {
+        val result = readPage(bitmap, sourceLang) ?: run {
             tlog(TAG) { "no recognition result" }
             return@withContext emptyList()
         }
         val sourceLang = result.sourceLang
         val lines = result.lines
-        tlog(TAG) { "detected source=$sourceLang, lines=${lines.size}" }
+        val provider = providerFor(sourceLang)
+        tlog(TAG) { "detected source=$sourceLang, lines=${lines.size}, provider=${provider.id}" }
 
         // If the page has no text in a source script we translate (all our sources
         // are CJK), there's nothing to do — and we must NOT prompt for a model
@@ -399,22 +415,22 @@ object TranslationEngine {
     }
 
     /**
-     * Pre-download translation models for all supported source languages
-     * (JP/KO/ZH → [targetLang]) on the active provider. Safe to skip — the
-     * provider also lazy-downloads inside [TranslationProvider.translate].
+     * Reads [bitmap] with the text reader of its language: [pinnedLang], or the
+     * one ML Kit's script vote detects. That vote already reads the page, so
+     * its lines are kept when ML Kit is also the language's reader.
      */
-    suspend fun prepare(targetLang: String) {
-        val provider = _activeProvider.value
-        val sources = listOf(
-            TranslateLanguage.JAPANESE,
-            TranslateLanguage.KOREAN,
-            TranslateLanguage.CHINESE,
-        )
-        coroutineScope {
-            sources.map { src ->
-                async { runCatching { provider.ensureModel(src, targetLang) } }
-            }.forEach { it.await() }
-        }
+    private suspend fun readPage(bitmap: Bitmap, pinnedLang: String?): OcrResult? {
+        val mlKitRecognizer = recognizer(MlKitRecognizer.ID)
+        val lang = pinnedLang?.takeIf { it != SOURCE_AUTO }
+            ?: run {
+                val detected = ocrEngine(MlKitOcrEngine.ID).recognize(bitmap, SOURCE_AUTO, mlKitRecognizer)
+                    ?: return null
+                if (textReaderFor(detected.sourceLang) == TextReader.MLKIT) return detected
+                detected.sourceLang
+            }
+        val reader = textReaderFor(lang)
+        tlog(TAG) { "text reader for $lang: ${reader.id}" }
+        return ocrEngine(reader.detectorId).recognize(bitmap, lang, recognizer(reader.recognizerId))
     }
 
     // ------------------------------------------------------------------------

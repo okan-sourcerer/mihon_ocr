@@ -6,6 +6,7 @@ import dev.icerock.moko.resources.StringResource
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.tachiyomi.core.translate.TranslationEngine
 import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuShader
 import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuShaders
 import tachiyomi.core.common.preference.Preference
@@ -72,17 +73,35 @@ class ReaderPreferences(
     val translateModelsConsented: Preference<Boolean> =
         preferenceStore.getBoolean("pref_translate_models_consented", false)
 
-    /** Persists which [eu.kanade.tachiyomi.core.translate.TranslationProvider] is active. */
-    val translateProviderId: Preference<String> =
-        preferenceStore.getString("pref_translate_provider_id", "mlkit")
+    /**
+     * [eu.kanade.tachiyomi.core.translate.ocr.TextReader] id for source language [lang].
+     * Japanese and Chinese start from the old single detector + recognizer choice.
+     * Korean starts on ML Kit, which reads typeset manhwa far better than CTD.
+     */
+    fun translateTextReader(lang: String): Preference<String> {
+        val legacyDetector = preferenceStore.getString("pref_translate_detector_id", "mlkit").get()
+        val legacyRecognizer = preferenceStore.getString("pref_translate_recognizer_id", "mlkit").get()
+        val default = if (lang == "ko" || legacyDetector != "ctd") "mlkit" else "ctd-$legacyRecognizer"
+        return preferenceStore.getString("pref_translate_reader_$lang", default)
+    }
 
-    /** Persists which OCR engine (text detector) is active. */
-    val translateDetectorId: Preference<String> =
-        preferenceStore.getString("pref_translate_detector_id", "mlkit")
+    /**
+     * [eu.kanade.tachiyomi.core.translate.TranslationProvider] id for source language [lang],
+     * starting from the old single translator choice.
+     */
+    fun translateProvider(lang: String): Preference<String> {
+        val legacyProvider = preferenceStore.getString("pref_translate_provider_id", "mlkit").get()
+        return preferenceStore.getString("pref_translate_provider_$lang", legacyProvider)
+    }
 
-    /** Persists which text recognizer (reads detected crops) is active. */
-    val translateRecognizerId: Preference<String> =
-        preferenceStore.getString("pref_translate_recognizer_id", "mlkit")
+    /** Hands the translation choices to [TranslationEngine], which keeps them for the process. */
+    fun applyTranslationSettings() {
+        TranslationEngine.SUPPORTED_SOURCE_LANGS.forEach { lang ->
+            TranslationEngine.setTextReader(lang, translateTextReader(lang).get())
+            TranslationEngine.setProvider(lang, translateProvider(lang).get())
+        }
+        TranslationEngine.setKeepHonorifics(translateKeepHonorifics.get())
+    }
 
     /** Keep CJK honorifics (san/kun/sunbae/…) as romanized forms in translations. */
     val translateKeepHonorifics: Preference<Boolean> =
@@ -107,7 +126,7 @@ class ReaderPreferences(
     fun translateSourceLang(mangaId: Long): Preference<String> =
         preferenceStore.getString(
             "pref_translate_source_lang_$mangaId",
-            eu.kanade.tachiyomi.core.translate.TranslationEngine.SOURCE_AUTO,
+            TranslationEngine.SOURCE_AUTO,
         )
 
     val defaultReadingMode: Preference<Int> = preferenceStore.getInt(

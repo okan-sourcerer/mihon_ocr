@@ -14,7 +14,7 @@ import tachiyomi.domain.manga.repository.MangaRepository
  * Translates a series' title and description and caches the result.
  *
  * Unlike the reader's pipeline there is no OCR step — the text is already text —
- * so this only needs script detection, the active [TranslationEngine] provider,
+ * so this only needs script detection, the language's [TranslationEngine] provider,
  * and [TextChunker] to keep long, markdown-ish descriptions inside the provider's
  * input limits.
  *
@@ -27,7 +27,7 @@ class TranslateMangaInfo(
 ) {
 
     sealed interface Result {
-        /** No text in a language the active provider can translate. */
+        /** No text in a language its translator can translate. */
         data object NotTranslatable : Result
 
         /** The provider needs [sourceLang]→target downloaded first. */
@@ -39,7 +39,7 @@ class TranslateMangaInfo(
     }
 
     /**
-     * True if [manga] has any text the active provider could translate.
+     * True if [manga] has any text its language's translator could translate.
      *
      * [sourceHint] should be the source's own language; it only breaks the
      * Japanese/Chinese tie for Han-only text (see [SourceScript.detect]). Script
@@ -49,17 +49,18 @@ class TranslateMangaInfo(
     fun canTranslate(manga: Manga, sourceHint: String? = null): Boolean =
         detectSourceLang(manga, sourceHint) != null
 
-    /** The `provider:target` identity translations are currently produced under. */
-    fun currentConfig(): String =
-        MangaTranslation.configOf(TranslationEngine.activeProvider.value.id, TARGET_LANG)
+    /** The `provider:target` identity [sourceLang] translations are currently produced under. */
+    private fun currentConfig(sourceLang: String): String =
+        MangaTranslation.configOf(TranslationEngine.providerFor(sourceLang).id, TARGET_LANG)
 
     /**
      * True if [manga] has a cached translation that no longer matches its current
      * text, provider, or target language.
      */
-    fun isStale(manga: Manga): Boolean {
+    fun isStale(manga: Manga, sourceHint: String? = null): Boolean {
         val translation = manga.translation ?: return false
-        val config = currentConfig()
+        val sourceLang = detectSourceLang(manga, sourceHint) ?: return true
+        val config = currentConfig(sourceLang)
         return translation.isTitleStale(manga.title, config) ||
             translation.isDescriptionStale(manga.description, config)
     }
@@ -71,13 +72,12 @@ class TranslateMangaInfo(
      * [force] is set. Never throws — failures come back as [Result.Failed].
      */
     suspend fun await(manga: Manga, sourceHint: String? = null, force: Boolean = false): Result {
-        val config = currentConfig()
+        val sourceLang = detectSourceLang(manga, sourceHint) ?: return Result.NotTranslatable
+        val config = currentConfig(sourceLang)
         val cached = manga.translation
-        if (!force && cached != null && !cached.isEmpty && !isStale(manga)) {
+        if (!force && cached != null && !cached.isEmpty && !isStale(manga, sourceHint)) {
             return Result.Success(cached)
         }
-
-        val sourceLang = detectSourceLang(manga, sourceHint) ?: return Result.NotTranslatable
 
         // Bail before translating if the provider can't yet serve this pair, so
         // the caller can prompt for the download instead of failing silently.
@@ -122,10 +122,10 @@ class TranslateMangaInfo(
      */
     private suspend fun translateField(text: String?, sourceLang: String): String? {
         if (text.isNullOrBlank() || !SourceScript.containsSourceScript(text)) return null
-        // Chunk to what the active provider actually tolerates rather than a fixed
+        // Chunk to what the translator actually tolerates rather than a fixed
         // size — over-splitting costs quality, since each chunk is translated
         // without the context of the ones around it.
-        val maxChars = TranslationEngine.activeProvider.value.maxInputChars
+        val maxChars = TranslationEngine.providerFor(sourceLang).maxInputChars
         val translated = TextChunker.translate(text, maxChars) { chunk ->
             TranslationEngine.translateText(chunk, sourceLang, TARGET_LANG)
         }
@@ -135,7 +135,7 @@ class TranslateMangaInfo(
 
     /**
      * Source language for whichever of title/description carries translatable
-     * script, or null if neither does or the active provider can't handle it.
+     * script, or null if neither does or that language's translator can't handle it.
      */
     private fun detectSourceLang(manga: Manga, sourceHint: String?): String? {
         val hint = sourceHint?.substringBefore('-')?.lowercase()
@@ -146,7 +146,7 @@ class TranslateMangaInfo(
         // Provider-driven so widening a provider's language list automatically
         // widens this feature. An empty list means the provider exposes nothing
         // user-manageable, so fall back to what the pipeline supports overall.
-        val provider = TranslationEngine.activeProvider.value
+        val provider = TranslationEngine.providerFor(detected)
         val supported = provider.supportedSources.ifEmpty { TranslationEngine.SUPPORTED_SOURCE_LANGS }
         return detected.takeIf { it in supported }
     }

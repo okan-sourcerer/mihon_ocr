@@ -44,6 +44,7 @@ import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.NetworkPreferences
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.WebViewUtil
 import eu.kanade.tachiyomi.util.system.animatorDurationScale
@@ -93,6 +94,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     @Inject private lateinit var networkPreferences: NetworkPreferences
 
     @Inject private lateinit var uiPreferences: UiPreferences
+
+    @Inject private lateinit var readerPreferences: ReaderPreferences
 
     // Lazy: only the image loader uses these, and process starts without UI (workers, receivers) never build it
     @Inject private lateinit var coverCache: Lazy<CoverCache>
@@ -209,6 +212,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             .forEach { it.bind(this) }
         // Bind OCR engines (Comic Text Detector model storage) likewise.
         eu.kanade.tachiyomi.core.translate.TranslationEngine.bindOcr(this)
+        readerPreferences.applyTranslationSettings()
     }
 
     private fun initializeMigrator() {

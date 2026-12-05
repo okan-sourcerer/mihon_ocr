@@ -41,7 +41,11 @@ internal class MlKitOcrEngine : OcrEngine {
         )
     }
 
-    override suspend fun recognize(bitmap: Bitmap, sourceLang: String?): OcrResult? {
+    override suspend fun recognize(
+        bitmap: Bitmap,
+        sourceLang: String?,
+        recognizer: eu.kanade.tachiyomi.core.translate.ocr.TextRecognizer,
+    ): OcrResult? {
         val image = InputImage.fromBitmap(bitmap, 0)
         val best = recognizeFor(image, sourceLang) ?: return null
         return OcrResult(sourceLang = best.first, lines = best.second.collectLines())
