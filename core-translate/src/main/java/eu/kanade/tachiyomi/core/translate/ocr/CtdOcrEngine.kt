@@ -12,6 +12,8 @@ import eu.kanade.tachiyomi.core.translate.ocr.ctd.CtdModelDownloader
 import eu.kanade.tachiyomi.core.translate.ocr.ctd.CtdModelStorage
 import eu.kanade.tachiyomi.core.translate.tlog
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -140,17 +142,55 @@ internal class CtdOcrEngine : OcrEngine {
                 .getOrNull() ?: continue
 
             val text = runCatching { rec.recognize(crop, lang) }.getOrNull().orEmpty()
+            // A read cut short by cancellation comes back blank; don't take it for a block.
+            currentCoroutineContext().ensureActive()
+            if (text.isNotBlank()) {
+                lines += LineInfo(
+                    text = text,
+                    box = Rect(box),
+                    angle = 0f,
+                    orientation = detectOrientation(box, 0f),
+                )
+            } else if (rec.id != MlKitRecognizer.ID) {
+                lines += readBlock(crop, left, top, rec, lang)
+            }
             if (crop !== bitmap) crop.recycle()
-            if (text.isBlank()) continue
-            lines += LineInfo(
-                text = text,
-                box = Rect(box),
-                angle = 0f,
-                orientation = detectOrientation(box, 0f),
-            )
         }
         tlog(TAG) { "CTD+${rec.id}: ${boxes.size} regions → ${lines.size} lines (lang=$lang)" }
         return OcrResult(lang, lines)
+    }
+
+    /**
+     * CTD's line map merges the lines of a glowing caption into one box, which a
+     * one-line recognizer (PaddleOCR) reads as nothing. ML Kit finds the lines in
+     * [crop] (at [cropLeft], [cropTop] on the page); [rec] re-reads each one, and
+     * ML Kit's own text stands in where it still reads nothing.
+     *
+     * Only for a box [rec] read nothing from: ML Kit reads a crop of vertical
+     * columns sideways, so a box [rec] could read is better left to it.
+     */
+    private suspend fun readBlock(
+        crop: Bitmap,
+        cropLeft: Int,
+        cropTop: Int,
+        rec: TextRecognizer,
+        lang: String,
+    ): List<LineInfo> {
+        val found = mlKit.recognize(crop, lang, fallbackRecognizer)?.lines.orEmpty()
+        tlog(TAG) { "block ${crop.width}x${crop.height}@($cropLeft,$cropTop) → ${found.size} ML Kit lines" }
+        return found.mapNotNull { line ->
+            val inCrop = Rect(line.box)
+            if (!inCrop.intersect(0, 0, crop.width, crop.height) || inCrop.width() < 2 || inCrop.height() < 2) {
+                return@mapNotNull null
+            }
+            val lineCrop = Bitmap.createBitmap(crop, inCrop.left, inCrop.top, inCrop.width(), inCrop.height())
+            val reread = runCatching { rec.recognize(lineCrop, lang) }.getOrNull().orEmpty()
+            if (lineCrop !== crop) lineCrop.recycle()
+            line.copy(
+                text = reread.ifBlank { line.text },
+                box = Rect(inCrop).apply { offset(cropLeft, cropTop) },
+            )
+        }
     }
 
     private suspend fun loadedDetectorOrNull(): CtdDetector? {
