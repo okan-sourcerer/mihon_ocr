@@ -63,6 +63,7 @@ internal object LlmPrompt {
 
     val targets: List<String> = languages.keys.toList()
 
+    // Examples of another language end up in the translation, so each source gets its own.
     private val turnMarkers = listOf("<start_of_turn>", "<end_of_turn>")
 
     private val numberedLine = Regex("^(\\d+)[.)]\\s*(.*)$")
@@ -80,7 +81,7 @@ internal object LlmPrompt {
         source: String,
         target: String,
         characters: List<SeriesCharacter> = emptyList(),
-    ): String {
+    ): LlmRequest {
         val from = languages.getValue(source)
         val to = languages.getValue(target)
         val bubbles = texts.mapIndexed { index, text ->
@@ -101,50 +102,58 @@ internal object LlmPrompt {
                 val gender = if (character.isFemale) "a woman (she/her)" else "a man (he/him)"
                 "$name is $gender."
             }
-            "Use the right pronouns for these characters: $sentences "
+            " Use the right pronouns for these characters: $sentences"
         }
-        return buildString {
+        val instructions = buildString {
             appendLine("<start_of_turn>user")
             appendLine(
                 "You are a professional ${from.name} (${from.code}) to ${to.name} (${to.code}) translator.",
             )
-            appendLine(
+            append(
                 "The text is numbered speech bubbles and captions from one page of a comic, in reading order. " +
                     "Translate it as natural comic dialogue: keep it short, " +
                     "keep the speaker's tone (rude stays rude, casual stays casual), " +
                     "keep romanized honorifics such as -san, sunbae or oppa as written, " +
-                    "and keep the numbering. $copyInstruction$characterInstruction" +
-                    "Produce only the ${to.name} translation, without any additional explanations or commentary. " +
-                    "Please translate the following ${from.name} text into ${to.name}:",
+                    "and keep the numbering.$characterInstruction",
             )
+        }
+        // The copy list before the output instruction kept 15 of 17 genre terms.
+        val text = buildString {
+            append(" $copyInstruction")
+            append("Produce only the ${to.name} translation, without any additional explanations or commentary. ")
+            appendLine("Please translate the following ${from.name} text into ${to.name}:")
             appendLine()
             appendLine()
             append(bubbles.joinToString("\n"))
             appendLine("<end_of_turn>")
             appendLine("<start_of_turn>model")
         }
+        return LlmRequest(instructions, text)
     }
 
-    fun plain(text: String, source: String, target: String): String {
+    fun plain(text: String, source: String, target: String): LlmRequest {
         val from = languages.getValue(source)
         val to = languages.getValue(target)
-        return buildString {
+        val instructions = buildString {
             appendLine("<start_of_turn>user")
             appendLine(
                 "You are a professional ${from.name} (${from.code}) to ${to.name} (${to.code}) translator. " +
                     "Your goal is to accurately convey the meaning and nuances of the original ${from.name} text " +
                     "while adhering to ${to.name} grammar, vocabulary, and cultural sensitivities.",
             )
-            appendLine(
-                "Produce only the ${to.name} translation, without any additional explanations or commentary. " +
-                    "Please translate the following ${from.name} text into ${to.name}:",
+            append(
+                "Produce only the ${to.name} translation, without any additional explanations or commentary.",
             )
+        }
+        val promptText = buildString {
+            appendLine(" Please translate the following ${from.name} text into ${to.name}:")
             appendLine()
             appendLine()
             append(stripMarkers(text))
             appendLine("<end_of_turn>")
             appendLine("<start_of_turn>model")
         }
+        return LlmRequest(instructions, promptText)
     }
 
     fun parsePage(output: String, count: Int): List<String?> {

@@ -18,7 +18,7 @@ internal class LlmSession private constructor(private val handle: Long) : Closea
         nativeFree(handle)
     }
 
-    suspend fun generate(prompt: String, maxTokens: Int): String {
+    suspend fun generate(request: LlmRequest, maxTokens: Int): String {
         nativeReset(handle)
         val cancelled = AtomicBoolean(false)
         // Armed after the reset so a cancellation can never be wiped by it.
@@ -31,7 +31,7 @@ internal class LlmSession private constructor(private val handle: Long) : Closea
         }
         val output = try {
             withContext(Dispatchers.Default) {
-                nativeGenerate(handle, prompt.toByteArray(), maxTokens)
+                nativeGenerate(handle, request.instructions.toByteArray(), request.text.toByteArray(), maxTokens)
             }
         } finally {
             cancelHook.complete()
@@ -46,20 +46,45 @@ internal class LlmSession private constructor(private val handle: Long) : Closea
     companion object {
         private const val CONTEXT_TOKENS = 2048
 
-        fun load(model: File): LlmSession {
+        /**
+         * Repacked weights read prompts about twice as fast, but they live in memory the system
+         * cannot reclaim, unlike the mapped file.
+         */
+        fun load(model: File, repackWeights: Boolean): LlmSession {
             System.loadLibrary("translate-llm")
-            val handle = nativeLoad(model.absolutePath, CONTEXT_TOKENS, threadCount())
+            val handle = nativeLoad(model.absolutePath, CONTEXT_TOKENS, threadCount(), repackWeights)
             check(handle != 0L) { "Failed to load model ${model.absolutePath}" }
             return LlmSession(handle)
         }
 
-        private fun threadCount() = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+        private fun threadCount(): Int {
+            val cores = Runtime.getRuntime().availableProcessors()
+            val frequencies = (0 until cores).mapNotNull { index ->
+                runCatching {
+                    File("/sys/devices/system/cpu/cpu$index/cpufreq/cpuinfo_max_freq")
+                        .readText()
+                        .trim()
+                        .toInt()
+                }.getOrNull()
+            }
+            return llmThreadCount(frequencies, cores)
+        }
 
         @JvmStatic
-        private external fun nativeLoad(path: String, contextTokens: Int, threads: Int): Long
+        private external fun nativeLoad(
+            path: String,
+            contextTokens: Int,
+            threads: Int,
+            repackWeights: Boolean,
+        ): Long
 
         @JvmStatic
-        private external fun nativeGenerate(handle: Long, prompt: ByteArray, maxTokens: Int): ByteArray?
+        private external fun nativeGenerate(
+            handle: Long,
+            instructions: ByteArray,
+            text: ByteArray,
+            maxTokens: Int,
+        ): ByteArray?
 
         @JvmStatic
         private external fun nativeReset(handle: Long)

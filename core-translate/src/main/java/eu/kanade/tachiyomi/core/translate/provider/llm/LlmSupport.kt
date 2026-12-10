@@ -9,6 +9,9 @@ import java.io.File
 internal object LlmSupport {
 
     private const val MIN_TOTAL_MEM_BYTES = 5_000_000_000L
+
+    // A 12 GB phone reports about 11.6 GB.
+    private const val MIN_REPACK_TOTAL_MEM_BYTES = 10_000_000_000L
     private const val ABI_ARM64 = "arm64-v8a"
     private const val ABI_X86_64 = "x86_64"
     private val ARM64_FEATURES = listOf("asimddp", "asimdhp")
@@ -22,6 +25,12 @@ internal object LlmSupport {
         val abi = Build.SUPPORTED_64_BIT_ABIS.firstOrNull() ?: return false
         val cpuInfo = runCatching { File("/proc/cpuinfo").readText() }.getOrNull() ?: return false
         return hasRequiredCpuFeatures(abi, cpuInfo)
+    }
+
+    fun canRepackWeights(context: Context): Boolean {
+        val manager = context.getSystemService(ActivityManager::class.java)!!
+        val memoryInfo = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+        return memoryInfo.totalMem >= MIN_REPACK_TOTAL_MEM_BYTES
     }
 
     internal fun hasRequiredCpuFeatures(abi: String, cpuInfo: String): Boolean {

@@ -46,6 +46,7 @@ internal class LlmTranslationProvider : TranslationProvider {
 
     private var model: LlmModel? = null
     private var availableSources: List<String> = emptyList()
+    private var repackWeights = false
     private var download: Deferred<Unit>? = null
     private var session: LlmSession? = null
 
@@ -60,6 +61,7 @@ internal class LlmTranslationProvider : TranslationProvider {
         val loaded = LlmModel(app)
         model = loaded
         availableSources = if (LlmSupport.isSupported(app)) SOURCES else emptyList()
+        repackWeights = LlmSupport.canRepackWeights(app)
         sharedState.value = if (loaded.isComplete) ModelState.Ready else ModelState.NotInstalled
     }
 
@@ -105,7 +107,13 @@ internal class LlmTranslationProvider : TranslationProvider {
             }
             bubbles.forEachIndexed { index, bubble ->
                 if (bubble != null) return@forEachIndexed
-                bubbles[index] = generatePage(active, listOf(texts[index]), source, target, characters).firstOrNull()
+                bubbles[index] = generatePage(
+                    active,
+                    listOf(texts[index]),
+                    source,
+                    target,
+                    characters,
+                ).firstOrNull()
             }
             bubbles.mapIndexed { index, bubble -> bubble ?: texts[index] }
         }
@@ -158,7 +166,7 @@ internal class LlmTranslationProvider : TranslationProvider {
         session?.let { return it }
         val file = requireNotNull(model).file
         return withContext(Dispatchers.IO) {
-            LlmSession.load(file).also { session = it }
+            LlmSession.load(file, repackWeights).also { session = it }
         }
     }
 
