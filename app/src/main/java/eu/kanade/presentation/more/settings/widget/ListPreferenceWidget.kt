@@ -113,8 +113,11 @@ private fun DialogRow(
     isSelected: Boolean,
     onSelected: () -> Unit,
 ) {
+    // A line break separates the option name from its explanation, which needs its own style.
+    val description = label.substringAfter('\n', "")
+    val hasDescription = description.isNotEmpty()
     Row(
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = if (hasDescription) Alignment.Top else Alignment.CenterVertically,
         modifier = Modifier
             .clip(MaterialTheme.shapes.small)
             .selectable(
@@ -122,16 +125,31 @@ private fun DialogRow(
                 onClick = { if (!isSelected) onSelected() },
             )
             .fillMaxWidth()
-            .minimumInteractiveComponentSize(),
+            .minimumInteractiveComponentSize()
+            .padding(vertical = if (hasDescription) 8.dp else 0.dp),
     ) {
         RadioButton(
             selected = isSelected,
             onClick = null,
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge.merge(),
-            modifier = Modifier.padding(start = 24.dp),
-        )
+        if (hasDescription) {
+            Column(modifier = Modifier.padding(start = 24.dp)) {
+                Text(
+                    text = label.substringBefore('\n'),
+                    style = MaterialTheme.typography.bodyLarge.merge(),
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium.merge(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge.merge(),
+                modifier = Modifier.padding(start = 24.dp),
+            )
+        }
     }
 }

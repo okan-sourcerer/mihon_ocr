@@ -935,10 +935,22 @@
     <string name="translate_action_downloading">Downloading…</string>
     <string name="translate_status_ready">Ready</string>
     <string name="translate_status_failed">%1$s — failed</string>
-    <string name="translate_provider_hint_mlkit">On-device, ~30 MB/pair, fast, lower quality</string>
-    <string name="translate_provider_hint_opus">~400 MB/pair, better quality</string>
-    <string name="translate_provider_hint_opus_light">~150 MB/pair, smaller and faster, slight quality drop</string>
-    <string name="translate_provider_hint_translategemma">2.5 GB for all languages, best quality, several seconds per page</string>
+    <string name="translate_provider_hint_mlkit">Built in and fast, 30 MB per language. Rough translations</string>
+    <string name="translate_provider_hint_opus">Only into English, 400 MB per language. Bubble by bubble</string>
+    <string name="translate_provider_hint_opus_light">Only into English, 150 MB per language. A little rougher</string>
+    <string name="translate_provider_hint_translategemma">Most natural. Reads whole pages in context, 2.5 GB, 6 GB of memory or more</string>
+    <string name="translate_group_general">General</string>
+    <string name="translate_group_shared_models">Shared models</string>
+    <string name="translate_guide_title">What should I pick?</string>
+    <string name="translate_guide_summary">Opens a guide to the text readers and translators</string>
+    <string name="translate_reader_hint_mlkit">Fast, under a second per page. Best for most pages, especially webtoons</string>
+    <string name="translate_reader_hint_ctd_mlkit">Slow, about 5 to 10 seconds per page. Rarely better than the other two</string>
+    <string name="translate_reader_hint_ctd_paddle">Slow, about 5 to 10 seconds per page. For vertical text and glowing or outlined captions</string>
+    <string name="translate_detector_hint">For the text readers that name it. 95 MB for all languages</string>
+    <string name="translate_gemma_row_hint">For languages set to TranslateGemma. Translates whole pages in context, keeps genre terms and uses the Characters list in the reader menu. 2.5 GB for all languages</string>
+    <string name="translate_gemma_unavailable">TranslateGemma isn\'t available on this device. It needs a 64-bit phone with at least 6 GB of memory.</string>
+    <string name="translate_delete_model_title">Delete %1$s?</string>
+    <string name="translate_delete_model_body">Languages that use it can\'t be translated until you download it again.</string>
     <string name="translate_lang_japanese">Japanese</string>
     <string name="translate_lang_korean">Korean</string>
     <string name="translate_lang_chinese">Chinese</string>
@@ -946,11 +958,10 @@
     <string name="translate_settings_summary">Manage on-device translation models</string>
     <string name="translate_pref_text_reader">Read text with</string>
     <string name="translate_pref_translator">Translate with</string>
-    <string name="translate_group_all_languages">All languages</string>
     <string name="translate_pref_target">Translate to</string>
     <string name="translate_recognizer_missing">%1$s model not installed — using ML Kit. Download it in Settings → Translation.</string>
     <string name="translate_pref_keep_honorifics">Keep honorifics and genre terms</string>
-    <string name="translate_pref_keep_honorifics_summary">Show honorifics like -san, sunbae or oppa as romanized text. TranslateGemma also keeps genre terms such as Murim, dantian or Golden Core.</string>
+    <string name="translate_pref_keep_honorifics_summary">Show honorifics like -san, sunbae or oppa as they are, with every translator. Genre terms such as Murim or Golden Core are kept by TranslateGemma only.</string>
     <string name="translate_status_not_installed">Not installed</string>
 
     <!-- Updates -->

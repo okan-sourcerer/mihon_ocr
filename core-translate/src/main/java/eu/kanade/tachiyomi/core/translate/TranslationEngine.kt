@@ -243,6 +243,9 @@ object TranslationEngine {
         NllbTranslationProvider(),
     )
 
+    /** The translator whose single model serves every language (TranslateGemma). */
+    val sharedProvider: TranslationProvider = availableProviders.first { it.hasSharedModel }
+
     // ─── Honorific preservation ─────────────────────────────────────────────
     @Volatile
     private var keepHonorifics: Boolean = true
