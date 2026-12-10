@@ -1,26 +1,35 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.webtoon
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Rect
-import eu.kanade.tachiyomi.core.translate.SourceScript
 import eu.kanade.tachiyomi.core.translate.TranslatedBlock
 import eu.kanade.tachiyomi.core.translate.TranslationEngine
 import eu.kanade.tachiyomi.core.translate.VerticalAlign
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
-import kotlin.math.max
+import kotlinx.coroutines.withContext
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Stitches speech bubbles that a webtoon splits across a page boundary.
  *
  * Each [WebtoonPageHolder] reports its finished OCR result here via [submit].
- * When a page and an adjacent same-chapter page each have a cluster touching the
- * shared edge, and the two clusters line up (same orientation/language, x-overlap,
- * similar line height), the two source fragments are merged, re-translated as one
- * string, and the result is split proportionally between the upper page's bottom
- * fragment (bottom-aligned) and the lower page's top fragment (top-aligned). On a
- * continuous strip the pages abut, so the split sentence reads as one bubble.
+ * When a page and an adjacent same-chapter page have ink near the shared edge —
+ * one side is enough, since half glyphs are often not recognized at all — the
+ * two pages are joined at the seam and read as ONE image: each half alone is
+ * misread where the cut goes through a bubble or through glyphs, so the joined
+ * translation of the two separate results is nonsense. The seam result is split
+ * proportionally between the upper page's bottom fragment (bottom-aligned) and
+ * the lower page's top fragment (top-aligned). On a continuous strip the pages
+ * abut, so the split sentence reads as one bubble.
  *
  * Owned by [WebtoonViewer] so it survives holder recycling. All state is keyed by
  * [ReaderPage] and dropped via [forget] when a holder unbinds.
@@ -29,135 +38,208 @@ internal class WebtoonTranslationCoordinator(private val viewer: WebtoonViewer) 
 
     private class PageEntry(
         var blocks: List<TranslatedBlock>,
-        val bmpW: Int,
-        val bmpH: Int,
+        val bitmap: Bitmap,
         val holder: WebtoonPageHolder,
     )
 
     private val entries = HashMap<ReaderPage, PageEntry>()
+    private val seams = HashMap<Pair<ReaderPage, ReaderPage>, Job>()
     private val scope = MainScope()
 
-    /** Boundaries (upper,lower) with a re-translation in flight, to dedupe. */
-    private val stitching = HashSet<Pair<ReaderPage, ReaderPage>>()
-
     /** Called by a holder once it has rendered its own (un-stitched) OCR result. */
-    fun submit(page: ReaderPage, blocks: List<TranslatedBlock>, bmpW: Int, bmpH: Int, holder: WebtoonPageHolder) {
+    fun submit(page: ReaderPage, blocks: List<TranslatedBlock>, bitmap: Bitmap, holder: WebtoonPageHolder) {
         if (!STITCH_ENABLED) return
-        entries[page] = PageEntry(blocks, bmpW, bmpH, holder)
+        val existing = entries[page]
+        // Textless pages re-submit on every scroll; without this they would cancel
+        // and restart their seams forever.
+        if (existing != null && existing.blocks.isEmpty() && blocks.isEmpty()) return
+        entries[page] = PageEntry(blocks, bitmap, holder)
+        cancelSeamsOf(page)
 
         val items = viewer.adapterItems
         val idx = items.indexOf(page)
         if (idx < 0) return
-        (items.getOrNull(idx - 1) as? ReaderPage)?.let { tryStitch(upper = it, lower = page) }
-        (items.getOrNull(idx + 1) as? ReaderPage)?.let { tryStitch(upper = page, lower = it) }
+        (items.getOrNull(idx - 1) as? ReaderPage)?.let { trySeam(upper = it, lower = page) }
+        (items.getOrNull(idx + 1) as? ReaderPage)?.let { trySeam(upper = page, lower = it) }
     }
 
     fun forget(page: ReaderPage?) {
-        if (page != null) entries.remove(page)
+        if (page == null) return
+        entries.remove(page)
+        cancelSeamsOf(page)
     }
 
-    private fun tryStitch(upper: ReaderPage, lower: ReaderPage) {
-        if (upper.chapter != lower.chapter) return
-        val up = entries[upper] ?: return
-        val lo = entries[lower] ?: return
-
-        val pair = findPair(up, lo) ?: return
-        val (ui, li) = pair
-
-        val boundary = upper to lower
-        if (!stitching.add(boundary)) return // already stitching this boundary
-
-        scope.launch {
-            try {
-                stitchPair(upper, lower, up, lo, ui, li)
-            } finally {
-                stitching.remove(boundary)
-            }
+    private fun cancelSeamsOf(page: ReaderPage) {
+        seams.keys.filterTo(ArrayList()) { it.first === page || it.second === page }.forEach { key ->
+            seams.remove(key)?.cancel()
         }
     }
 
-    private suspend fun stitchPair(
+    private fun trySeam(upper: ReaderPage, lower: ReaderPage) {
+        if (upper.chapter != lower.chapter) return
+        val pair = upper to lower
+        if (seams.containsKey(pair)) return
+        val up = entries[upper] ?: return
+        val lo = entries[lower] ?: return
+        if (up.bitmap.width != lo.bitmap.width) return
+        val trigger = findSeamBlock(up, lo) ?: return
+        seams[pair] = scope.launch { readSeam(upper, lower, up, lo, trigger) }
+    }
+
+    private fun findSeamBlock(up: PageEntry, lo: PageEntry): TranslatedBlock? {
+        val seamY = up.bitmap.height
+        return up.blocks.firstOrNull { nearSeam(it) { ink -> seamY - ink.bottom } }
+            ?: lo.blocks.firstOrNull { nearSeam(it) { ink -> ink.top } }
+    }
+
+    private inline fun nearSeam(block: TranslatedBlock, distance: (Rect) -> Int): Boolean {
+        val ink = union(block.maskRects) ?: return false
+        val lh = lineHeight(block)
+        return lh > 0f && distance(ink) <= SEAM_EDGE_TOLERANCE_LINES * lh
+    }
+
+    private suspend fun readSeam(
         upper: ReaderPage,
         lower: ReaderPage,
         up: PageEntry,
         lo: PageEntry,
-        ui: Int,
-        li: Int,
+        trigger: TranslatedBlock,
     ) {
-        val upBlk = up.blocks[ui]
-        val loBlk = lo.blocks[li]
-        val joined = SourceScript.joinLines(listOf(upBlk.originalText, loBlk.originalText), upBlk.sourceLang)
-        val merged = runCatching {
-            TranslationEngine.translateBubble(joined, upBlk.sourceLang, TranslationEngine.targetLang)
-        }.getOrNull() ?: return
-
-        val upH = upBlk.boundingBox.height().toFloat()
-        val loH = loBlk.boundingBox.height().toFloat()
-        val ratio = if (upH + loH > 0f) upH / (upH + loH) else 0.5f
-        val (upText, loText) = splitAtRatio(merged, ratio)
-
-        val newUp = up.blocks.toMutableList().also {
-            it[ui] = upBlk.copy(translatedText = upText, verticalAlign = VerticalAlign.BOTTOM)
+        try {
+            val width = up.bitmap.width
+            val upperStrip = min(width, up.bitmap.height)
+            val lowerStrip = min(width, lo.bitmap.height)
+            val upperOffset = up.bitmap.height - upperStrip
+            val joined = withContext(Dispatchers.Default) {
+                // Never recycled: after cancellation ML Kit's native task may still read it.
+                val bmp = Bitmap.createBitmap(width, upperStrip + lowerStrip, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bmp)
+                canvas.drawBitmap(
+                    up.bitmap,
+                    Rect(0, upperOffset, width, up.bitmap.height),
+                    Rect(0, 0, width, upperStrip),
+                    null,
+                )
+                canvas.drawBitmap(
+                    lo.bitmap,
+                    Rect(0, 0, width, lowerStrip),
+                    Rect(0, upperStrip, width, upperStrip + lowerStrip),
+                    null,
+                )
+                bmp
+            }
+            val blocks = TranslationEngine.translateSeam(
+                joined,
+                seamY = upperStrip,
+                sourceLang = trigger.sourceLang,
+                targetLang = TranslationEngine.targetLang,
+            )
+            if (entries[upper] !== up || entries[lower] !== lo) return
+            applySeamBlocks(upper, lower, up, lo, blocks, upperStrip, lowerStrip, upperOffset)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            logcat(LogPriority.WARN, t) { "seam translation failed" }
         }
-        val newLo = lo.blocks.toMutableList().also {
-            it[li] = loBlk.copy(translatedText = loText, verticalAlign = VerticalAlign.TOP)
-        }
-        up.blocks = newUp
-        lo.blocks = newLo
-        up.holder.applyStitch(upper, newUp)
-        lo.holder.applyStitch(lower, newLo)
     }
 
-    /**
-     * Find the (upper-bottom, lower-top) cluster pair to stitch, or null. Only
-     * the single cluster *closest to the shared edge* on each page is considered
-     * — a split bubble sits flush against the page cut, so anything not flush is
-     * not a continuation and must not be merged (that would both garble text and
-     * pile spurious re-translations onto the engine). Skips already-stitched
-     * (non-CENTER) clusters to avoid re-stitching.
-     */
-    private fun findPair(up: PageEntry, lo: PageEntry): Pair<Int, Int>? {
-        val upTol = edgeTol(up.bmpH)
-        val loTol = edgeTol(lo.bmpH)
-
-        val ui = up.blocks.indices
-            .filter { up.blocks[it].isStitchCandidate() }
-            .filter { up.bmpH - union(up.blocks[it].maskRects).bottom <= upTol }
-            .maxByOrNull { union(up.blocks[it].maskRects).bottom } ?: return null
-        val li = lo.blocks.indices
-            .filter { lo.blocks[it].isStitchCandidate() }
-            .filter { union(lo.blocks[it].maskRects).top <= loTol }
-            .minByOrNull { union(lo.blocks[it].maskRects).top } ?: return null
-
-        val ub = up.blocks[ui]
-        val lb = lo.blocks[li]
-        if (ub.isVertical != lb.isVertical) return null
-        if (ub.sourceLang != lb.sourceLang) return null
-
-        val ur = union(ub.maskRects)
-        val lr = union(lb.maskRects)
-        val overlap = (min(ur.right, lr.right) - max(ur.left, lr.left)).toFloat()
-        if (overlap <= 0f) return null
-        val narrower = min(ur.width(), lr.width()).toFloat()
-        if (narrower <= 0f || overlap / narrower < MIN_X_OVERLAP) return null
-
-        val uh = medianLineHeight(ub.maskRects)
-        val lh = medianLineHeight(lb.maskRects)
-        if (uh <= 0f || lh <= 0f) return null
-        if (max(uh, lh) / min(uh, lh) > MAX_LINE_HEIGHT_RATIO) return null
-
-        return ui to li
+    private fun applySeamBlocks(
+        upper: ReaderPage,
+        lower: ReaderPage,
+        up: PageEntry,
+        lo: PageEntry,
+        seamBlocks: List<TranslatedBlock>,
+        upperStrip: Int,
+        lowerStrip: Int,
+        upperOffset: Int,
+    ) {
+        val width = up.bitmap.width
+        val upperArea = Rect(0, 0, width, upperStrip)
+        val lowerArea = Rect(0, upperStrip, width, upperStrip + lowerStrip)
+        var upBlocks = up.blocks
+        var loBlocks = lo.blocks
+        for (block in seamBlocks) {
+            val upperPart = block.partOn(upperArea, upperOffset)
+            val lowerPart = block.partOn(lowerArea, -upperStrip)
+            if (upperPart == null && lowerPart == null) continue
+            val split = splitSeamText(block, upperPart, lowerPart)
+            if (upperPart != null) {
+                val part = upperPart.copy(translatedText = split.upperText, verticalAlign = split.upperAlign)
+                upBlocks = dropIntersecting(upBlocks, part) + part
+            }
+            if (lowerPart != null) {
+                val part = lowerPart.copy(translatedText = split.lowerText, verticalAlign = split.lowerAlign)
+                loBlocks = dropIntersecting(loBlocks, part) + part
+            }
+        }
+        if (upBlocks !== up.blocks) {
+            up.blocks = upBlocks
+            up.holder.applyStitch(upper, upBlocks, up.bitmap)
+        }
+        if (loBlocks !== lo.blocks) {
+            lo.blocks = loBlocks
+            lo.holder.applyStitch(lower, loBlocks, lo.bitmap)
+        }
     }
 
-    private fun TranslatedBlock.isStitchCandidate(): Boolean =
-        verticalAlign == VerticalAlign.CENTER && maskRects.isNotEmpty()
+    private class SeamSplit(
+        val upperText: String,
+        val lowerText: String,
+        val upperAlign: VerticalAlign,
+        val lowerAlign: VerticalAlign,
+    )
 
-    private fun edgeTol(bmpH: Int): Float = (bmpH * EDGE_FRACTION).coerceIn(EDGE_MIN_PX, EDGE_MAX_PX)
+    private fun splitSeamText(
+        block: TranslatedBlock,
+        upperPart: TranslatedBlock?,
+        lowerPart: TranslatedBlock?,
+    ): SeamSplit {
+        if (upperPart == null || lowerPart == null) {
+            val text = block.translatedText
+            return if (upperPart != null) {
+                SeamSplit(text, "", VerticalAlign.CENTER, VerticalAlign.TOP)
+            } else {
+                SeamSplit("", text, VerticalAlign.BOTTOM, VerticalAlign.CENTER)
+            }
+        }
+        val above = union(upperPart.maskRects)?.height()?.toFloat() ?: 0f
+        val below = union(lowerPart.maskRects)?.height()?.toFloat() ?: 0f
+        val lineHeight = lineHeight(block)
+        // A side with less than most of one line carries no readable fragment; its
+        // half glyphs would only produce garbage, so the whole text goes to the other.
+        // Short unspaced text would be cut into unreadable letters, so it goes whole too.
+        val text = block.translatedText
+        val shortUnspaced = !text.contains(' ') && text.length < MIN_UNSPACED_SPLIT_CHARS
+        if (lineHeight > 0f && (min(above, below) < SEAM_MIN_SIDE_RATIO * lineHeight || shortUnspaced)) {
+            return if (above >= below) {
+                SeamSplit(block.translatedText, "", VerticalAlign.CENTER, VerticalAlign.TOP)
+            } else {
+                SeamSplit("", block.translatedText, VerticalAlign.BOTTOM, VerticalAlign.CENTER)
+            }
+        }
+        val ratio = if (above + below > 0f) above / (above + below) else 0.5f
+        val (upperText, lowerText) = splitAtRatio(block.translatedText, ratio)
+        return SeamSplit(upperText, lowerText, VerticalAlign.BOTTOM, VerticalAlign.TOP)
+    }
 
-    /** Split [text] at the word boundary nearest [ratio] of its length (upper share). */
+    /** Clip this block's ink and box to [pageArea] of the joined bitmap, shifted by [dy]. */
+    private fun TranslatedBlock.partOn(pageArea: Rect, dy: Int): TranslatedBlock? {
+        val masks = maskRects.mapNotNull { clipRect(it, pageArea) }
+            .map { Rect(it.left, it.top + dy, it.right, it.bottom + dy) }
+        if (masks.isEmpty()) return null
+        val box = clipRect(boundingBox, pageArea)
+            ?.let { Rect(it.left, it.top + dy, it.right, it.bottom + dy) }
+            ?: union(masks)!!
+        return copy(boundingBox = box, maskRects = masks)
+    }
+
+    /** Split [text] at the word boundary nearest [ratio] of its length; by character when wordless. */
     private fun splitAtRatio(text: String, ratio: Float): Pair<String, String> {
         val words = text.split(" ").filter { it.isNotEmpty() }
-        if (words.size <= 1) return text to ""
+        if (words.size < 2) {
+            val idx = (text.length * ratio).roundToInt().coerceIn(0, text.length)
+            return text.substring(0, idx) to text.substring(idx)
+        }
         val total = text.length.toFloat()
         var acc = 0
         var splitIdx = words.size - 1
@@ -169,20 +251,34 @@ internal class WebtoonTranslationCoordinator(private val viewer: WebtoonViewer) 
             }
         }
         splitIdx = splitIdx.coerceIn(1, words.size - 1)
-        val upper = words.subList(0, splitIdx).joinToString(" ")
-        val lower = words.subList(splitIdx, words.size).joinToString(" ")
-        return upper to lower
+        return words.subList(0, splitIdx).joinToString(" ") to words.subList(splitIdx, words.size).joinToString(" ")
     }
 
-    private fun union(rects: List<Rect>): Rect {
+    private fun dropIntersecting(blocks: List<TranslatedBlock>, part: TranslatedBlock): List<TranslatedBlock> {
+        val ink = union(part.maskRects) ?: return blocks
+        return blocks.filterNot { existing ->
+            val existingInk = union(existing.maskRects) ?: return@filterNot false
+            Rect.intersects(existingInk, ink)
+        }
+    }
+
+    private fun clipRect(rect: Rect, clip: Rect): Rect? {
+        val out = Rect()
+        if (!out.setIntersect(rect, clip) || out.isEmpty) return null
+        return out
+    }
+
+    private fun union(rects: List<Rect>): Rect? {
+        if (rects.isEmpty()) return null
         val out = Rect(rects.first())
         for (i in 1 until rects.size) out.union(rects[i])
         return out
     }
 
-    private fun medianLineHeight(rects: List<Rect>): Float {
-        val heights = rects.map { it.height() }.sorted()
-        return heights[heights.size / 2].toFloat()
+    private fun lineHeight(block: TranslatedBlock): Float {
+        val sizes = block.maskRects.map { min(it.width(), it.height()) }.sorted()
+        if (sizes.isEmpty()) return 0f
+        return sizes[sizes.size / 2].toFloat()
     }
 
     companion object {
@@ -193,20 +289,13 @@ internal class WebtoonTranslationCoordinator(private val viewer: WebtoonViewer) 
          */
         private const val STITCH_ENABLED = true
 
-        /**
-         * A cluster counts as edge-touching if within this fraction of page
-         * height of the boundary, clamped to [EDGE_MIN_PX]..[EDGE_MAX_PX]. A real
-         * split bubble's ink is flush against the cut, so this is intentionally
-         * tight — a loose band makes ordinary near-edge text falsely pair.
-         */
-        private const val EDGE_FRACTION = 0.005f
-        private const val EDGE_MIN_PX = 6f
-        private const val EDGE_MAX_PX = 24f
+        /** Ink within this many line heights of the cut counts as a split bubble. */
+        private const val SEAM_EDGE_TOLERANCE_LINES = 1.5f
 
-        /** Minimum horizontal overlap (fraction of the narrower box) to pair. */
-        private const val MIN_X_OVERLAP = 0.4f
+        /** Smaller side below this fraction of a line height gets no text of its own. */
+        private const val SEAM_MIN_SIDE_RATIO = 0.6f
 
-        /** Max ratio between the two clusters' line heights to consider them one bubble. */
-        private const val MAX_LINE_HEIGHT_RATIO = 1.5f
+        /** Unspaced text shorter than this is never split between characters. */
+        private const val MIN_UNSPACED_SPLIT_CHARS = 16
     }
 }

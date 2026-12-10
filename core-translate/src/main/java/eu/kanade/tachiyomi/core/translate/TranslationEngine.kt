@@ -267,19 +267,13 @@ object TranslationEngine {
 
     /**
      * Translate running text such as series info with [sourceLang]'s translator.
-     * Dialogue goes through [recognizeAndTranslate] and [translateBubble].
+     * Page and seam dialogue goes through [recognizeAndTranslate] / [translateSeam].
      */
     suspend fun translateText(text: String, sourceLang: String, targetLang: String): String {
         val provider = providerFor(sourceLang)
         return withHonorifics(provider, listOf(text), sourceLang) {
             listOf(provider.translate(it.single(), sourceLang, targetLang))
         }.single()
-    }
-
-    /** Translate one speech bubble, or null when nothing was translated. */
-    suspend fun translateBubble(text: String, sourceLang: String, targetLang: String): String? {
-        val translated = translateAllProtected(providerFor(sourceLang), listOf(text), sourceLang, targetLang).single()
-        return if (translated == text) null else translated
     }
 
     private suspend fun withHonorifics(
@@ -359,6 +353,34 @@ object TranslationEngine {
         }
 
         translateClusters(clusters.clusterTexts, clusters.crossReads, detectedLang, bitmap, targetLang)
+    }
+
+    /**
+     * Translate only the clusters whose box reaches above and below [seamY] in
+     * [bitmap]. Used for the seam between two webtoon pages: the other clusters
+     * belong to one page and are already translated.
+     */
+    suspend fun translateSeam(
+        bitmap: Bitmap,
+        seamY: Int,
+        sourceLang: String,
+        targetLang: String,
+    ): List<TranslatedBlock> = withContext(Dispatchers.Default) {
+        tlog(TAG) {
+            "─── seam translate request: ${bitmap.width}x${bitmap.height} @y=$seamY → $targetLang " +
+                "(src=$sourceLang) ───"
+        }
+        val clusters = readAndCluster(bitmap, sourceLang) ?: return@withContext emptyList()
+        val detectedLang = clusters.sourceLang
+
+        if (needsDownload(detectedLang, targetLang)) {
+            tlog(TAG) { "model not installed for $detectedLang→$targetLang" }
+            return@withContext emptyList()
+        }
+
+        val seamClusters = clusters.clusterTexts.filter { it.box.top < seamY && it.box.bottom > seamY }
+        tlog(TAG) { "seam clusters crossing y=$seamY: ${seamClusters.size}" }
+        translateClusters(seamClusters, clusters.crossReads, detectedLang, bitmap, targetLang)
     }
 
     private class PageClusters(

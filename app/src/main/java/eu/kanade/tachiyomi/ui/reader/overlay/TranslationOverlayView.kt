@@ -361,10 +361,17 @@ class TranslationOverlayView @JvmOverloads constructor(
         maxScaleY: Float = TEXT_GROW_MAX,
     ): Rect {
         val bgLum = luminance255(bgColor)
-        val maxGrowX = (rect.width() * (maxScaleX - 1f) / 2f).toInt()
-        val maxGrowY = (rect.height() * (maxScaleY - 1f) / 2f).toInt()
-        val step = (min(rect.width(), rect.height()) * GROW_STEP_FRACTION).toInt().coerceAtLeast(2)
-        val out = Rect(rect)
+        // OCR boxes can reach past the page edge, where getPixel throws.
+        val start = Rect(
+            rect.left.coerceIn(0, bitmap.width),
+            rect.top.coerceIn(0, bitmap.height),
+            rect.right.coerceIn(0, bitmap.width),
+            rect.bottom.coerceIn(0, bitmap.height),
+        )
+        val out = Rect(start)
+        val maxGrowX = (start.width() * (maxScaleX - 1f) / 2f).toInt()
+        val maxGrowY = (start.height() * (maxScaleY - 1f) / 2f).toInt()
+        val step = (min(start.width(), start.height()) * GROW_STEP_FRACTION).toInt().coerceAtLeast(2)
         var growL = true
         var growT = true
         var growR = true
@@ -372,35 +379,35 @@ class TranslationOverlayView @JvmOverloads constructor(
         while (growL || growT || growR || growB) {
             if (growL) {
                 val nl = out.left - step
-                growL = nl >= 0 && rect.left - nl <= maxGrowX &&
+                growL = nl >= 0 && start.left - nl <= maxGrowX &&
                     isBackgroundStrip(bitmap, nl, out.top, out.left, out.bottom, bgLum)
                 if (growL) out.left = nl
             }
             if (growR) {
                 val nr = out.right + step
-                growR = nr <= bitmap.width && nr - rect.right <= maxGrowX &&
+                growR = nr <= bitmap.width && nr - start.right <= maxGrowX &&
                     isBackgroundStrip(bitmap, out.right, out.top, nr, out.bottom, bgLum)
                 if (growR) out.right = nr
             }
             if (growT) {
                 val nt = out.top - step
-                growT = nt >= 0 && rect.top - nt <= maxGrowY &&
+                growT = nt >= 0 && start.top - nt <= maxGrowY &&
                     isBackgroundStrip(bitmap, out.left, nt, out.right, out.top, bgLum)
                 if (growT) out.top = nt
             }
             if (growB) {
                 val nb = out.bottom + step
-                growB = nb <= bitmap.height && nb - rect.bottom <= maxGrowY &&
+                growB = nb <= bitmap.height && nb - start.bottom <= maxGrowY &&
                     isBackgroundStrip(bitmap, out.left, out.bottom, out.right, nb, bgLum)
                 if (growB) out.bottom = nb
             }
         }
         // Step back from whatever stopped each grown side (the bubble outline or
         // art) so the text doesn't touch it.
-        out.left = min(out.left + step, rect.left)
-        out.top = min(out.top + step, rect.top)
-        out.right = max(out.right - step, rect.right)
-        out.bottom = max(out.bottom - step, rect.bottom)
+        out.left = min(out.left + step, start.left)
+        out.top = min(out.top + step, start.top)
+        out.right = max(out.right - step, start.right)
+        out.bottom = max(out.bottom - step, start.bottom)
         return out
     }
 
@@ -462,27 +469,6 @@ class TranslationOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    /**
-     * Cross-page stitching only changes a fragment's text + vertical alignment,
-     * not its geometry. Update matching items in place (matched by source box)
-     * and redraw — reusing the already-correct view rects. Crucially this does
-     * NOT recompute the source→view matrix, which (when re-snapshotted at a
-     * different scroll/layout moment) shifted the whole overlay.
-     */
-    fun updateStitchedText(blocks: List<TranslatedBlock>) {
-        if (items.isEmpty()) return
-        var changed = false
-        for (block in blocks) {
-            val item = items.firstOrNull { it.sourceRect == block.boundingBox } ?: continue
-            if (item.text != block.translatedText || item.verticalAlign != block.verticalAlign) {
-                item.text = block.translatedText
-                item.verticalAlign = block.verticalAlign
-                changed = true
-            }
-        }
-        if (changed) invalidate()
-    }
-
     override fun onDraw(canvas: Canvas) {
         // First pass: erase the original text. When we have an inpainted patch
         // for the cluster, blit it whole — it's alpha-masked, so only the
@@ -524,7 +510,9 @@ class TranslationOverlayView @JvmOverloads constructor(
             canvas.save()
             if (item.angle != 0f) canvas.rotate(item.angle, cx, cy)
 
-            drawAutoSizedText(canvas, item)
+            if (item.text.isNotBlank()) {
+                drawAutoSizedText(canvas, item)
+            }
             if (DEBUG_OUTLINES) canvas.drawRect(item.viewRect, debugStrokePaint)
             canvas.restore()
         }

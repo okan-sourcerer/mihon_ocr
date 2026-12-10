@@ -148,28 +148,37 @@ class WebtoonPageHolder(
         overlay.updateBlocks(blocks, bitmap, matrix)
         overlay.hideLoading()
         translatedFor = activePage
-        val bmpW = bitmap.width
-        val bmpH = bitmap.height
         pendingBlocks = null
         pendingBitmap = null
         tlog("TranslateOverlay") { "pushed pending translation (${blocks.size} blocks)" }
-        // Offer this page's clusters for cross-page bubble stitching. The
-        // coordinator pairs edge-touching clusters with adjacent pages and, if a
-        // split bubble is found, calls back into [applyStitch]. Safe to re-submit
-        // (already-stitched fragments are skipped), so stitch re-pushes don't loop.
-        viewer.stitchCoordinator.submit(activePage, blocks, bmpW, bmpH, this)
+        // Offer this page's bitmap for cross-page bubble stitching. The
+        // coordinator joins adjacent pages at the seam, re-OCR's the seam as one
+        // image, and calls back into [applyStitch]. Safe to re-submit.
+        viewer.stitchCoordinator.submit(activePage, blocks, bitmap, this@WebtoonPageHolder)
     }
 
     /**
-     * Apply a cross-page stitch result: one fragment's text/alignment changed.
-     * Only text + alignment differ (geometry is identical), so we update the
-     * existing overlay items in place — no bitmap re-decode and, critically, no
-     * matrix re-snapshot (which previously shifted the whole overlay by ~the
-     * fragment's distance from the page top).
+     * Apply a cross-page stitch result: the geometry changed, so recompute the
+     * source→view matrix and push the new blocks + bitmap to the overlay.
      */
-    fun applyStitch(forPage: ReaderPage, updatedBlocks: List<eu.kanade.tachiyomi.core.translate.TranslatedBlock>) {
+    fun applyStitch(
+        forPage: ReaderPage,
+        blocks: List<eu.kanade.tachiyomi.core.translate.TranslatedBlock>,
+        bitmap: android.graphics.Bitmap,
+    ) {
         if (page !== forPage) return
-        translationOverlay?.updateStitchedText(updatedBlocks)
+        ocrBitmapWidth = bitmap.width
+        ocrBitmapHeight = bitmap.height
+        val matrix = computeSourceToViewMatrix() ?: return
+        ensureOverlay().updateBlocks(blocks, bitmap, matrix)
+        translatedFor = forPage
+        // This may be the page's first overlay, so install the same matrix-sync
+        // hooks triggerTranslation does.
+        frame.getPageContentView()?.let { view ->
+            view.removeOnLayoutChangeListener(ssivLayoutListener)
+            view.addOnLayoutChangeListener(ssivLayoutListener)
+        }
+        scheduleMatrixSettle()
     }
 
     /**
@@ -338,13 +347,18 @@ class WebtoonPageHolder(
                     if (blocks.isNotEmpty()) break
                 }
 
-                if (blocks.isEmpty()) return@launch
-
                 // Post-OCR, before touching the overlay, verify the holder is
                 // still bound to the same page we started OCR on. If not, drop
                 // the result on the floor — the new page will trigger its own.
                 if (page?.identityKey() != launchPageId) {
                     tlog("TranslateOverlay") { "dropping stale translation (page rebound during OCR)" }
+                    return@launch
+                }
+
+                if (blocks.isEmpty()) {
+                    ocrBitmapWidth = bitmap.width
+                    ocrBitmapHeight = bitmap.height
+                    viewer.stitchCoordinator.submit(activePage, emptyList(), bitmap, this@WebtoonPageHolder)
                     return@launch
                 }
 
