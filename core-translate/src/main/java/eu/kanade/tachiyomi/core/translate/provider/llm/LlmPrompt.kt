@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.core.translate.provider.llm
 
+import eu.kanade.tachiyomi.core.translate.GenreTerms
+
 internal object LlmPrompt {
 
     private data class Language(val name: String, val code: String)
@@ -64,11 +66,26 @@ internal object LlmPrompt {
 
     private val numberedLine = Regex("^(\\d+)[.)]\\s*(.*)$")
 
+    private val latinRun = Regex("-?[A-Za-z][A-Za-z'-]*(?: -?[A-Za-z][A-Za-z'-]*)*")
+
+    private fun latinRuns(texts: List<String>): List<String> =
+        texts.flatMap { latinRun.findAll(it) }
+            .map { it.value }
+            .filter { run -> run.count { char -> char.isLetter() } >= 2 }
+            .distinct()
+
     fun page(texts: List<String>, source: String, target: String): String {
         val from = languages.getValue(source)
         val to = languages.getValue(target)
         val bubbles = texts.mapIndexed { index, text ->
             "${index + 1}. ${stripMarkers(text).replace("\n", " ")}"
+        }
+        val copyWords = latinRuns(texts.map(::stripMarkers))
+            .filter { target == "en" || !GenreTerms.isEnglishName(it) }
+        val copyInstruction = if (copyWords.isEmpty()) {
+            ""
+        } else {
+            "Copy these words exactly: ${copyWords.joinToString(", ")}. "
         }
         return buildString {
             appendLine("<start_of_turn>user")
@@ -80,7 +97,7 @@ internal object LlmPrompt {
                     "Translate it as natural comic dialogue: keep it short, " +
                     "keep the speaker's tone (rude stays rude, casual stays casual), " +
                     "keep romanized honorifics such as -san, sunbae or oppa as written, " +
-                    "and keep the numbering. " +
+                    "and keep the numbering. $copyInstruction" +
                     "Produce only the ${to.name} translation, without any additional explanations or commentary. " +
                     "Please translate the following ${from.name} text into ${to.name}:",
             )

@@ -290,7 +290,7 @@ object TranslationEngine {
     ): List<String> {
         if (!keepHonorifics) return translateTexts(texts)
         if (provider.keepsRomanizedWords) {
-            val romanized = texts.map { Honorifics.romanize(it, source) }
+            val romanized = texts.map { Honorifics.romanize(GenreTerms.apply(it, source), source) }
             val translated = translateTexts(romanized)
             return texts.mapIndexed { i, original ->
                 // An unchanged result is a pass-through of the romanized input; keep the

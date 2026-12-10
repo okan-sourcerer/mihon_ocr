@@ -941,8 +941,8 @@
     <string name="translate_group_all_languages">All languages</string>
     <string name="translate_pref_target">Translate to</string>
     <string name="translate_recognizer_missing">%1$s model not installed — using ML Kit. Download it in Settings → Translation.</string>
-    <string name="translate_pref_keep_honorifics">Keep honorifics</string>
-    <string name="translate_pref_keep_honorifics_summary">Show honorifics like -san, -kun, sunbae, oppa as romanized text instead of translating them</string>
+    <string name="translate_pref_keep_honorifics">Keep honorifics and genre terms</string>
+    <string name="translate_pref_keep_honorifics_summary">Show honorifics like -san, sunbae or oppa as romanized text. TranslateGemma also keeps genre terms such as Murim, dantian or Golden Core.</string>
     <string name="translate_status_not_installed">Not installed</string>
 
     <!-- Updates -->

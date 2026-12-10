@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.core.translate
 import eu.kanade.tachiyomi.core.translate.provider.llm.LlmPrompt
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
@@ -91,7 +92,42 @@ class LlmPromptTest {
     }
 
     @Test
+    fun `lists the Latin words to copy after the numbering instruction`() {
+        LlmPrompt.page(listOf("Gangho", "Murim Alliance", "-nim"), "ko", "en") shouldContain
+            "Copy these words exactly: Gangho, Murim Alliance, -nim."
+    }
+
+    @Test
+    fun `omits the copy list when no Latin word appears`() {
+        LlmPrompt.page(listOf("강호에서"), "ko", "en") shouldNotContain "Copy these words exactly"
+    }
+
+    @Test
+    fun `lists each Latin word once in order of appearance`() {
+        LlmPrompt.page(listOf("Gangho", "Gangho", "Murim"), "ko", "en") shouldContain
+            "Copy these words exactly: Gangho, Murim."
+    }
+
+    @Test
+    fun `ignores a single stray Latin letter`() {
+        LlmPrompt.page(listOf("a", "Gangho"), "ko", "en") shouldContain
+            "Copy these words exactly: Gangho."
+    }
+
+    @Test
     fun `names the target language by its table entry`() {
         LlmPrompt.page(listOf("hi"), "ko", "tr") shouldContain "Turkish (tr)"
+    }
+
+    @Test
+    fun `drops English names from the copy list for other targets`() {
+        LlmPrompt.page(listOf("Fist King", "Gangho"), "ko", "tr") shouldContain
+            "Copy these words exactly: Gangho."
+    }
+
+    @Test
+    fun `keeps English names in the copy list for English targets`() {
+        LlmPrompt.page(listOf("Fist King", "Gangho"), "ko", "en") shouldContain
+            "Copy these words exactly: Fist King, Gangho."
     }
 }
