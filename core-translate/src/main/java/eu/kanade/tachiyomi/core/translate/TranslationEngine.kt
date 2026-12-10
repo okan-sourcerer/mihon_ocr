@@ -16,6 +16,7 @@ import eu.kanade.tachiyomi.core.translate.ocr.PaddleRecognizer
 import eu.kanade.tachiyomi.core.translate.ocr.TextReader
 import eu.kanade.tachiyomi.core.translate.ocr.TextRecognizer
 import eu.kanade.tachiyomi.core.translate.ocr.isOrientationAmbiguous
+import eu.kanade.tachiyomi.core.translate.ocr.isolateLightLettering
 import eu.kanade.tachiyomi.core.translate.provider.LlmTranslationProvider
 import eu.kanade.tachiyomi.core.translate.provider.MlKitTranslationProvider
 import eu.kanade.tachiyomi.core.translate.provider.NllbTranslationProvider
@@ -432,7 +433,17 @@ object TranslationEngine {
         tlog(TAG) { "clustered ${lines.size} lines → ${clusters.size} clusters" }
 
         val clusterTexts = clusters.mapIndexedNotNull { ci, cluster -> clusterSourceText(cluster, ci, sourceLang) }
-        return PageClusters(sourceLang, crossReads, clusterTexts)
+        val reread = if (textReaderFor(sourceLang) == TextReader.MLKIT) {
+            clusterTexts.map { clusterText ->
+                // Only the text is replaced: sortedLines and box stay, because the masks must
+                // cover the outline and glow too, and the re-read boxes hug the bare glyphs.
+                rereadLightLettering(bitmap, clusterText, sourceLang)?.let { clusterText.copy(original = it) }
+                    ?: clusterText
+            }
+        } else {
+            clusterTexts
+        }
+        return PageClusters(sourceLang, crossReads, reread)
     }
 
     private suspend fun translateClusters(
@@ -564,6 +575,46 @@ object TranslationEngine {
         return ocrEngine(reader.detectorId).recognize(bitmap, lang, recognizer(reader.recognizerId))
     }
 
+    private suspend fun rereadLightLettering(
+        bitmap: Bitmap,
+        clusterText: ClusterText,
+        sourceLang: String,
+    ): String? {
+        val box = clusterText.box
+        val pad = (min(box.width(), box.height()) * REREAD_CROP_PAD_RATIO).roundToInt()
+        val crop = Rect(
+            (box.left - pad).coerceAtLeast(0),
+            (box.top - pad).coerceAtLeast(0),
+            (box.right + pad).coerceAtMost(bitmap.width),
+            (box.bottom + pad).coerceAtMost(bitmap.height),
+        )
+        if (crop.width() < REREAD_MIN_CROP_PX || crop.height() < REREAD_MIN_CROP_PX) return null
+        val pixels = IntArray(crop.width() * crop.height())
+        bitmap.getPixels(pixels, 0, crop.width(), crop.left, crop.top, crop.width(), crop.height())
+        val luma = IntArray(pixels.size) { i ->
+            val p = pixels[i]
+            (299 * ((p shr 16) and 0xFF) + 587 * ((p shr 8) and 0xFF) + 114 * (p and 0xFF)) / 1000
+        }
+        val mask = isolateLightLettering(luma, crop.width(), crop.height()) ?: return null
+        val glyphBitmap = Bitmap.createBitmap(crop.width(), crop.height(), Bitmap.Config.ARGB_8888)
+        val glyphPixels = IntArray(pixels.size) { i ->
+            if (mask[i]) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        }
+        glyphBitmap.setPixels(glyphPixels, 0, crop.width(), 0, 0, crop.width(), crop.height())
+        val result = ocrEngine(MlKitOcrEngine.ID).recognize(glyphBitmap, sourceLang, recognizer(MlKitRecognizer.ID))
+            ?: return null
+        val text = SourceScript.joinLines(
+            result.lines.sortedInReadingOrder(clusterText.orientation).map { it.text },
+            sourceLang,
+        )
+        if (!containsSourceScript(text) || text.length < REREAD_MIN_LENGTH_RATIO * clusterText.original.length) {
+            tlog(TAG) { "  light-lettering re-read rejected: 「$text」 (was 「${clusterText.original}」)" }
+            return null
+        }
+        tlog(TAG) { "  light-lettering re-read: 「${clusterText.original}」 → 「$text」" }
+        return text
+    }
+
     // ------------------------------------------------------------------------
     // Line clustering — re-group ML Kit's geometric blocks into semantic
     // bubbles using line-height-based proximity rules. See the chat history /
@@ -575,7 +626,7 @@ object TranslationEngine {
         val orientation: Orientation,
     )
 
-    private class ClusterText(
+    private data class ClusterText(
         val orientation: Orientation,
         val sortedLines: List<LineInfo>,
         val original: String,
@@ -814,6 +865,9 @@ object TranslationEngine {
         SourceScript.containsSourceScript(text)
 
     private const val TAG = "TranslationEngine"
+    private const val REREAD_CROP_PAD_RATIO = 0.25f
+    private const val REREAD_MIN_CROP_PX = 8
+    private const val REREAD_MIN_LENGTH_RATIO = 0.6f
     private const val MASK_INFLATE_RATIO = 0.12f
     private const val MASK_INFLATE_MIN_PX = 2
 
