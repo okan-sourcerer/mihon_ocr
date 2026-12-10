@@ -947,7 +947,7 @@
     <string name="translate_reader_hint_ctd_mlkit">Slow, about 5 to 10 seconds per page. Rarely better than the other two</string>
     <string name="translate_reader_hint_ctd_paddle">Slow, about 5 to 10 seconds per page. For vertical text and glowing or outlined captions</string>
     <string name="translate_detector_hint">For the text readers that name it. 95 MB for all languages</string>
-    <string name="translate_gemma_row_hint">For languages set to TranslateGemma. Translates whole pages in context, keeps genre terms and uses the Characters list in the reader menu. 2.5 GB for all languages</string>
+    <string name="translate_gemma_row_hint">For languages set to TranslateGemma. Translates whole pages in context, keeps genre terms and uses the Characters list in the reader menu. 2.5 GB for all languages. Downloading it means accepting the Gemma Terms of Use.</string>
     <string name="translate_gemma_unavailable">TranslateGemma isn\'t available on this device. It needs a 64-bit phone with at least 6 GB of memory.</string>
     <string name="translate_delete_model_title">Delete %1$s?</string>
     <string name="translate_delete_model_body">Languages that use it can\'t be translated until you download it again.</string>
