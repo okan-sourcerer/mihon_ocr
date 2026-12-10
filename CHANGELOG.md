@@ -31,18 +31,26 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Display extension store icon in the extension store list if provided ([@hazptr](https://github.com/hazptr)) ([#4368](https://github.com/mihonapp/mihon/pull/4368))
 - Support zooming in and out in the reader with Ctrl + mouse wheel ([@AntsyLich](https://github.com/AntsyLich))
 - Scroll or turn pages on their own in the reader, at a set speed, from controls in the reader menu (Settings → Reader → Auto scroll) ([@Guzmazow](https://github.com/Guzmazow), [@AntsyLich](https://github.com/AntsyLich)) ([#2291](https://github.com/mihonapp/mihon/pull/2291))
+- Translate with TranslateGemma, a larger on-device translator that reads a whole page at once (Settings → Translation, phones with 6 GB of memory or more)
+- Choose the language to translate into (Settings → Translation → Translate to)
+- List a series' characters so TranslateGemma calls them he or she correctly (reader menu → Characters)
+- Read speech bubbles that are cut between two pages as one when translating in long strip
+- Read white lettering with a dark outline or glow correctly when translating
+- Choose how text is read and which translator is used, for each language separately (Settings → Translation)
 
 ### Changed
 - Use a new decoder for images Android can't decode itself, like AVIF, JPEG XL and HEIF, and support JPEG 2000 images ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3786](https://github.com/mihonapp/mihon/pull/3786))
 - Keep online chapters cached for a day instead of up to a size limit ([@AntsyLich](https://github.com/AntsyLich))
 - Apply the reader's grayscale and inverted colors to pages only, not to transition, loading and error pages ([@AntsyLich](https://github.com/AntsyLich))
 - Use the installed WebView's Chrome version in the default user agent ([@AwkwardPeak7](https://github.com/AwkwardPeak7)) ([#4224](https://github.com/mihonapp/mihon/pull/4224))
+- Settings → Translation explains every option and links to a guide on what to pick
 
 ### Improved
 - Download the page being read first in online chapters ([@wwww-wwww](https://github.com/wwww-wwww), [@AntsyLich](https://github.com/AntsyLich))
 - Load ahead only in the chapter being read so it loads sooner, and download an adjacent chapter's pages only near it ([@AntsyLich](https://github.com/AntsyLich))
 - Scroll smoothly with the mouse wheel in long strip, instead of jumping with each notch ([@AntsyLich](https://github.com/AntsyLich))
 - Scroll smoothly with the volume and arrow keys in long strip, and keep scrolling while one is held ([@AntsyLich](https://github.com/AntsyLich))
+- TranslateGemma translates a page in about 1.5 seconds on a recent phone, and pages already scrolled past are no longer translated
 
 ### Removed
 - Remove "Custom hardware bitmap threshold" and "Custom display profile" advanced settings ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3786](https://github.com/mihonapp/mihon/pull/3786))
@@ -64,6 +72,11 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Fix Mihon failing to link to Comick entries with decimal ratings from imports (e.g. from MU) ([@MajorTanya](https://github.com/MajorTanya)) ([#4404](https://github.com/mihonapp/mihon/pull/4404))
 - Fix Komga tracker not finding entries when the Komga source uses an API key ([@hazptr](https://github.com/hazptr)) ([#4314](https://github.com/mihonapp/mihon/pull/4314))
 - Fix Komga tracking breaking after the Komga server address changes ([@hazptr](https://github.com/hazptr)) ([#4314](https://github.com/mihonapp/mihon/pull/4314))
+- Korean and Chinese translations no longer get Japanese honorifics such as -san, and turning honorifics off is respected
+- Glowing captions with several lines are read with Comic Text Detector + PaddleOCR
+- The translation spinner keeps turning after a page scrolls away and back
+- Two parts of one text line no longer swap places in translations
+
 
 ## [v0.21.3] - 2026-10-26
 ### Added

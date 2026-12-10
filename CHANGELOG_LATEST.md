@@ -1,25 +1,21 @@
 ### What's new
 
-- Rebased on the latest upstream Mihon, bringing in everything upstream shipped since v0.20.x: the new navigation, auto scroll and auto page flip in the reader, Ctrl + mouse wheel zoom, extension store icons, the Comick tracker and many fixes.
+- **TranslateGemma**: a new on-device translator that reads a whole page at once, so its translations are much more natural than ML Kit's or OPUS-MT's. It's a one-time 2.5 GB download for all languages and needs a 64-bit phone with 6 GB of memory or more. Pick it per language in Settings → Translation.
+- **Translate into other languages**: choose the language you read in (Settings → Translation → Translate to). OPUS-MT still only translates into English.
+- **Characters**: list a series' characters with he or she (reader menu → Characters…), so TranslateGemma stops guessing.
+- **Genre terms**: TranslateGemma keeps terms like Murim, dantian and Golden Core, and names titles the way fan translations do.
+- Choose how text is read and which translator is used for each language separately.
 
-### Translation fixes
+### Better page translation
 
-- OPUS-MT no longer turns full-width punctuation (！？…～) into unknown tokens, which garbled many translations.
-- Japanese and Chinese bubble lines are joined without spaces, so words split by a line wrap translate as one word.
-- Furigana read as separate lines is left out of the text to translate.
-- Honorifics no longer fire on everyday words such as ちゃんと, たくさん, 君 ("you"), 彼氏, 날씨 or 인형.
-- Erased text no longer leaves faint glyph outlines behind.
-- Comic Text Detector now detects text on long webtoon strips instead of shrinking the whole strip into one small input.
-- Translation boxes stay inside vertical and noisy bubbles, and the overlay lines up with the page again.
-- Translating with OPUS-MT uses much less memory (about 1.5 GB peak instead of 2.4 GB), so it no longer gets killed on 3–4 GB devices. OPUS-MT Light is still the better choice on 3 GB devices.
-
-### Changed
-
-- The library database moves to upstream's new schema. Your translations, reviews and tracked series are carried over automatically on first launch, which can take a moment on a large library.
-- In this fork the Comick tracker uses internal id **13** (upstream uses 12, which Hikka already holds here). Anything integrating with this fork by tracker id needs to use 13 for Comick; MyMangaList stays at 99.
+- In long strip, a speech bubble cut between two pages is read as one.
+- White lettering with a dark outline or glow is read correctly.
+- Korean and Chinese translations no longer get Japanese honorifics such as -san, and turning honorifics off is respected.
+- Settings → Translation explains every option. "What should I pick?" opens a guide with comparisons.
 
 ### Notes
 
-- The page translation overlay works in the standard paged and webtoon readers. It isn't available with the high quality renderer option in the reader settings.
+- Comic Text Detector + PaddleOCR reads vertical text and glowing captions better than ML Kit, but takes about 5–10 seconds per page. ML Kit stays the default.
+- Translations can still mix up "I" and "you" in a character's thoughts.
 
 If you're unsure which file to download, pick the universal `mihon-ocr` APK (the one with no CPU architecture in its name).

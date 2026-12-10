@@ -1,0 +1,3 @@
+TranslateGemma: an on-device translator that reads whole pages at once, much more natural than before (2.5 GB download, phones with 6 GB of memory or more). Translate into other languages, list a series' characters with he or she, and keep genre terms like Murim.
+
+Bubbles cut between long strip pages are read as one, outlined lettering is read correctly, and every translation setting is explained.
