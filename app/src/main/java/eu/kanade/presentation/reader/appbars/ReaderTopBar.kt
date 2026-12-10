@@ -26,6 +26,7 @@ fun ReaderTopBar(
     onRefreshTranslate: () -> Unit,
     onPickTranslateModel: () -> Unit,
     onPickTranslateLanguage: () -> Unit,
+    onEditTranslateCharacters: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     AppBar(
@@ -99,6 +100,14 @@ fun ReaderTopBar(
                             onClick = onPickTranslateLanguage,
                         ),
                     )
+                    onEditTranslateCharacters?.let { editCharacters ->
+                        add(
+                            AppBar.OverflowAction(
+                                title = stringResource(MR.strings.translate_action_characters),
+                                onClick = editCharacters,
+                            ),
+                        )
+                    }
                     add(
                         AppBar.OverflowAction(
                             title = stringResource(MR.strings.translate_action_pick_model),

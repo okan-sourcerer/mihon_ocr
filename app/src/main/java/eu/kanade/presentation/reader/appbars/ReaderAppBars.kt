@@ -87,6 +87,7 @@ fun ReaderAppBars(
     onRefreshTranslate: () -> Unit,
     onPickTranslateModel: () -> Unit,
     onPickTranslateLanguage: () -> Unit,
+    onEditTranslateCharacters: (() -> Unit)?,
 ) {
     val backgroundColor = MaterialTheme.colorScheme
         .surfaceColorAtElevation(3.dp)
@@ -115,6 +116,7 @@ fun ReaderAppBars(
                 onRefreshTranslate = onRefreshTranslate,
                 onPickTranslateModel = onPickTranslateModel,
                 onPickTranslateLanguage = onPickTranslateLanguage,
+                onEditTranslateCharacters = onEditTranslateCharacters,
             )
         }
 

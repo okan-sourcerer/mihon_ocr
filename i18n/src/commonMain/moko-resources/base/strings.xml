@@ -900,6 +900,7 @@
     <string name="translate_action_refresh">Refresh translation</string>
     <string name="translate_action_pick_model">Translation model…</string>
     <string name="translate_action_pick_language">Translation language…</string>
+    <string name="translate_action_characters">Characters…</string>
     <string name="manga_last_read_info">Last read %1$s · %2$s</string>
     <string name="track_review">Review</string>
     <string name="track_review_hint">What did you think of this series?</string>
@@ -918,6 +919,13 @@
     <string name="translate_info_show_translated">Translated</string>
     <string name="translate_info_action_remove">Remove translation</string>
     <string name="translate_language_dialog_title">Translation language</string>
+    <string name="translate_characters_title">Characters</string>
+    <string name="translate_characters_body">Add characters that get called he or she by mistake. Type the name as you see it in the translation.</string>
+    <string name="translate_characters_name">Name</string>
+    <string name="translate_characters_add_she">Add as she</string>
+    <string name="translate_characters_add_he">Add as he</string>
+    <string name="translate_characters_she">She</string>
+    <string name="translate_characters_he">He</string>
     <string name="translate_lang_auto">Auto (detect)</string>
     <string name="translate_model_missing">%1$s translation model not installed — open Translation settings to download</string>
     <string name="translate_model_dialog_title">Translation model</string>

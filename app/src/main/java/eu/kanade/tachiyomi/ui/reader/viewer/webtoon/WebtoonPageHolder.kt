@@ -333,6 +333,7 @@ class WebtoonPageHolder(
                             bitmap,
                             targetLang,
                             viewer.activity.viewModel.translateSourceLang(),
+                            characters = viewer.activity.viewModel.translateCharacters(),
                         )
                     } catch (e: eu.kanade.tachiyomi.core.translate.TranslationModelNotReadyException) {
                         // No point retrying — the model just isn't installed.

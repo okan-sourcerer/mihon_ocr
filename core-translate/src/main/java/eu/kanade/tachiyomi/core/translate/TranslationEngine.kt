@@ -262,8 +262,9 @@ object TranslationEngine {
         texts: List<String>,
         source: String,
         target: String,
+        characters: List<SeriesCharacter>,
     ): List<String> = withHonorifics(provider, texts, source) {
-        provider.translateAll(it, source, target)
+        provider.translateAll(it, source, target, characters)
     }
 
     /**
@@ -337,6 +338,7 @@ object TranslationEngine {
         bitmap: Bitmap,
         targetLang: String,
         sourceLang: String? = null,
+        characters: List<SeriesCharacter> = emptyList(),
     ): List<TranslatedBlock> = withContext(Dispatchers.Default) {
         tlog(TAG) {
             "─── translate request: ${bitmap.width}x${bitmap.height} → $targetLang " +
@@ -353,7 +355,7 @@ object TranslationEngine {
             throw TranslationModelNotReadyException(detectedLang)
         }
 
-        translateClusters(clusters.clusterTexts, clusters.crossReads, detectedLang, bitmap, targetLang)
+        translateClusters(clusters.clusterTexts, clusters.crossReads, detectedLang, bitmap, targetLang, characters)
     }
 
     /**
@@ -366,6 +368,7 @@ object TranslationEngine {
         seamY: Int,
         sourceLang: String,
         targetLang: String,
+        characters: List<SeriesCharacter> = emptyList(),
     ): List<TranslatedBlock> = withContext(Dispatchers.Default) {
         tlog(TAG) {
             "─── seam translate request: ${bitmap.width}x${bitmap.height} @y=$seamY → $targetLang " +
@@ -381,7 +384,7 @@ object TranslationEngine {
 
         val seamClusters = clusters.clusterTexts.filter { it.box.top < seamY && it.box.bottom > seamY }
         tlog(TAG) { "seam clusters crossing y=$seamY: ${seamClusters.size}" }
-        translateClusters(seamClusters, clusters.crossReads, detectedLang, bitmap, targetLang)
+        translateClusters(seamClusters, clusters.crossReads, detectedLang, bitmap, targetLang, characters)
     }
 
     private class PageClusters(
@@ -452,10 +455,17 @@ object TranslationEngine {
         sourceLang: String,
         bitmap: Bitmap,
         targetLang: String,
+        characters: List<SeriesCharacter>,
     ): List<TranslatedBlock> {
         val provider = providerFor(sourceLang)
         val ordered = clusterTexts.sortedInPageReadingOrder(sourceLang)
-        val translatedTexts = translateAllProtected(provider, ordered.map { it.original }, sourceLang, targetLang)
+        val translatedTexts = translateAllProtected(
+            provider,
+            ordered.map { it.original },
+            sourceLang,
+            targetLang,
+            characters,
+        )
         return ordered.mapIndexedNotNull { ci, clusterText ->
             translatedBlock(clusterText, translatedTexts[ci], ci, crossReads, bitmap, sourceLang)
         }

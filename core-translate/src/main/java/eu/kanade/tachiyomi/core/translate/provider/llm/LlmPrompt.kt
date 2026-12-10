@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.core.translate.provider.llm
 
 import eu.kanade.tachiyomi.core.translate.GenreTerms
+import eu.kanade.tachiyomi.core.translate.SeriesCharacter
 
 internal object LlmPrompt {
 
@@ -74,7 +75,12 @@ internal object LlmPrompt {
             .filter { run -> run.count { char -> char.isLetter() } >= 2 }
             .distinct()
 
-    fun page(texts: List<String>, source: String, target: String): String {
+    fun page(
+        texts: List<String>,
+        source: String,
+        target: String,
+        characters: List<SeriesCharacter> = emptyList(),
+    ): String {
         val from = languages.getValue(source)
         val to = languages.getValue(target)
         val bubbles = texts.mapIndexed { index, text ->
@@ -87,6 +93,16 @@ internal object LlmPrompt {
         } else {
             "Copy these words exactly: ${copyWords.joinToString(", ")}. "
         }
+        val characterInstruction = if (characters.isEmpty()) {
+            ""
+        } else {
+            val sentences = characters.take(SeriesCharacter.MAX_PER_SERIES).joinToString(" ") { character ->
+                val name = stripMarkers(character.name).replace("\n", " ")
+                val gender = if (character.isFemale) "a woman (she/her)" else "a man (he/him)"
+                "$name is $gender."
+            }
+            "Use the right pronouns for these characters: $sentences "
+        }
         return buildString {
             appendLine("<start_of_turn>user")
             appendLine(
@@ -97,7 +113,7 @@ internal object LlmPrompt {
                     "Translate it as natural comic dialogue: keep it short, " +
                     "keep the speaker's tone (rude stays rude, casual stays casual), " +
                     "keep romanized honorifics such as -san, sunbae or oppa as written, " +
-                    "and keep the numbering. $copyInstruction" +
+                    "and keep the numbering. $copyInstruction$characterInstruction" +
                     "Produce only the ${to.name} translation, without any additional explanations or commentary. " +
                     "Please translate the following ${from.name} text into ${to.name}:",
             )

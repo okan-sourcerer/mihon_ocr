@@ -136,6 +136,7 @@ class PagerPageHolder(
                         bitmap,
                         targetLang,
                         viewer.activity.viewModel.translateSourceLang(),
+                        characters = viewer.activity.viewModel.translateCharacters(),
                     )
                 } catch (e: TranslationModelNotReadyException) {
                     viewer.activity.viewModel.notifyTranslateModelMissing(e.sourceLang)

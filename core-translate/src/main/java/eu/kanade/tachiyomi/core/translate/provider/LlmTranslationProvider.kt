@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.core.translate.provider
 import android.content.Context
 import android.util.Log
 import eu.kanade.tachiyomi.core.translate.ModelState
+import eu.kanade.tachiyomi.core.translate.SeriesCharacter
 import eu.kanade.tachiyomi.core.translate.TranslationProvider
 import eu.kanade.tachiyomi.core.translate.provider.llm.LlmModel
 import eu.kanade.tachiyomi.core.translate.provider.llm.LlmPrompt
@@ -31,6 +32,7 @@ internal class LlmTranslationProvider : TranslationProvider {
     override val displayName: String = "TranslateGemma 4B"
     override val hasSharedModel: Boolean = true
     override val keepsRomanizedWords: Boolean = true
+    override val usesCharacters: Boolean = true
     override val maxInputChars: Int = MAX_INPUT_CHARS
 
     // The download must outlive its caller: a 2.5 GB fetch cannot die with the settings screen.
@@ -82,7 +84,12 @@ internal class LlmTranslationProvider : TranslationProvider {
         }
     }
 
-    override suspend fun translateAll(texts: List<String>, source: String, target: String): List<String> {
+    override suspend fun translateAll(
+        texts: List<String>,
+        source: String,
+        target: String,
+        characters: List<SeriesCharacter>,
+    ): List<String> {
         if (texts.isEmpty()) return texts
         check(sharedState.value is ModelState.Ready) { "TranslateGemma model is not installed" }
         return mutex.withLock {
@@ -90,7 +97,7 @@ internal class LlmTranslationProvider : TranslationProvider {
             val bubbles = MutableList<String?>(texts.size) { null }
             LlmPrompt.batches(texts, maxInputChars).forEach { range ->
                 val page = texts.subList(range.first, range.last + 1)
-                generatePage(active, page, source, target).forEachIndexed { index, bubble ->
+                generatePage(active, page, source, target, characters).forEachIndexed { index, bubble ->
                     if (bubble != null) {
                         bubbles[range.first + index] = bubble
                     }
@@ -98,7 +105,7 @@ internal class LlmTranslationProvider : TranslationProvider {
             }
             bubbles.forEachIndexed { index, bubble ->
                 if (bubble != null) return@forEachIndexed
-                bubbles[index] = generatePage(active, listOf(texts[index]), source, target).firstOrNull()
+                bubbles[index] = generatePage(active, listOf(texts[index]), source, target, characters).firstOrNull()
             }
             bubbles.mapIndexed { index, bubble -> bubble ?: texts[index] }
         }
@@ -160,9 +167,10 @@ internal class LlmTranslationProvider : TranslationProvider {
         texts: List<String>,
         source: String,
         target: String,
+        characters: List<SeriesCharacter>,
     ): List<String?> {
         val output = try {
-            active.generate(LlmPrompt.page(texts, source, target), MAX_TOKENS)
+            active.generate(LlmPrompt.page(texts, source, target, characters), MAX_TOKENS)
         } catch (error: CancellationException) {
             throw error
         } catch (error: IllegalStateException) {

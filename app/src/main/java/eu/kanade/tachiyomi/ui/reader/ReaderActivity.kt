@@ -93,6 +93,7 @@ import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Success
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
+import eu.kanade.tachiyomi.ui.reader.overlay.TranslationCharactersDialog
 import eu.kanade.tachiyomi.ui.reader.overlay.TranslationDownloadDialog
 import eu.kanade.tachiyomi.ui.reader.overlay.TranslationLanguageDialog
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
@@ -358,6 +359,21 @@ class ReaderActivity : BaseActivity() {
                     }
                 },
                 onDismissed = { viewModel.setTranslateLanguagePickerOpen(false) },
+            )
+
+            val translateCharactersVisible by viewModel.translateCharactersOpen.collectAsState()
+            TranslationCharactersDialog(
+                visible = translateCharactersVisible,
+                initial = viewModel.translateCharacters(),
+                onClosed = { characters ->
+                    viewModel.setTranslateCharactersOpen(false)
+                    if (characters != viewModel.translateCharacters()) {
+                        viewModel.setTranslateCharacters(characters)
+                        if (viewModel.translateEnabled.value) {
+                            onRefreshTranslate()
+                        }
+                    }
+                },
             )
 
             val onDismissRequest = viewModel::closeDialog
@@ -797,6 +813,11 @@ class ReaderActivity : BaseActivity() {
                 )
             },
             onPickTranslateLanguage = { viewModel.setTranslateLanguagePickerOpen(true) },
+            onEditTranslateCharacters = if (viewModel.usesTranslateCharacters()) {
+                { viewModel.setTranslateCharactersOpen(true) }
+            } else {
+                null
+            },
         )
     }
 

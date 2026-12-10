@@ -24,6 +24,7 @@ import eu.kanade.domain.manga.model.readingMode
 import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.service.TrackPreferences
+import eu.kanade.tachiyomi.core.translate.SeriesCharacter
 import eu.kanade.tachiyomi.core.translate.TranslationEngine
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
@@ -220,6 +221,35 @@ class ReaderViewModel(
         val mangaId = manga?.id ?: return
         readerPreferences.translateSourceLang(mangaId).set(lang)
         notifiedMissingModelLang = null
+    }
+
+    private val mutableTranslateCharactersOpen = MutableStateFlow(false)
+
+    /** When true, the series character list dialog is shown. */
+    val translateCharactersOpen = mutableTranslateCharactersOpen.asStateFlow()
+
+    fun setTranslateCharactersOpen(open: Boolean) {
+        mutableTranslateCharactersOpen.value = open
+    }
+
+    fun translateCharacters(): List<SeriesCharacter> {
+        val mangaId = manga?.id ?: return emptyList()
+        return readerPreferences.translateCharacters(mangaId).get()
+    }
+
+    fun setTranslateCharacters(characters: List<SeriesCharacter>) {
+        val mangaId = manga?.id ?: return
+        readerPreferences.translateCharacters(mangaId).set(characters)
+    }
+
+    fun usesTranslateCharacters(): Boolean {
+        if (manga?.id == null) return false
+        val sourceLang = translateSourceLang()
+        return if (sourceLang == TranslationEngine.SOURCE_AUTO) {
+            TranslationEngine.SUPPORTED_SOURCE_LANGS.any { TranslationEngine.providerFor(it).usesCharacters }
+        } else {
+            TranslationEngine.providerFor(sourceLang).usesCharacters
+        }
     }
 
     /**

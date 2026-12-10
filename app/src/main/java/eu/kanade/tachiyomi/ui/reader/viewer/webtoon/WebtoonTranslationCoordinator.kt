@@ -133,6 +133,7 @@ internal class WebtoonTranslationCoordinator(private val viewer: WebtoonViewer) 
                 seamY = upperStrip,
                 sourceLang = trigger.sourceLang,
                 targetLang = TranslationEngine.targetLang,
+                characters = viewer.activity.viewModel.translateCharacters(),
             )
             if (entries[upper] !== up || entries[lower] !== lo) return
             applySeamBlocks(upper, lower, up, lo, blocks, upperStrip, lowerStrip, upperOffset)

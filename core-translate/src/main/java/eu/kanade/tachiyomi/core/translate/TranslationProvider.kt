@@ -51,6 +51,9 @@ interface TranslationProvider {
     /** True when the model copies romanized honorifics written into the source but drops sentinels. */
     val keepsRomanizedWords: Boolean get() = false
 
+    /** True when the provider can use a per-series character list to pick the right pronouns. */
+    val usesCharacters: Boolean get() = false
+
     /**
      * Largest chunk of text, in characters, that should be handed to
      * [translate] in one call. Used by [TextChunker] when splitting long input
@@ -116,7 +119,12 @@ interface TranslationProvider {
      * Translate one page's bubbles, given in reading order, returning the same
      * size and order. A text that fails to translate comes back unchanged.
      */
-    suspend fun translateAll(texts: List<String>, source: String, target: String): List<String> {
+    suspend fun translateAll(
+        texts: List<String>,
+        source: String,
+        target: String,
+        characters: List<SeriesCharacter> = emptyList(),
+    ): List<String> {
         return coroutineScope {
             texts.map { text ->
                 async {

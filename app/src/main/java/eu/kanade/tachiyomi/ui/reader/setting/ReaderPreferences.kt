@@ -6,6 +6,7 @@ import dev.icerock.moko.resources.StringResource
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.tachiyomi.core.translate.SeriesCharacter
 import eu.kanade.tachiyomi.core.translate.TranslationEngine
 import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuShader
 import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuShaders
@@ -143,6 +144,30 @@ class ReaderPreferences(
             "pref_translate_source_lang_$mangaId",
             TranslationEngine.SOURCE_AUTO,
         )
+
+    /**
+     * Per-series character names with their gender, so the on-device translator
+     * picks he/she correctly. Stored one "f"/"m" plus the name per line.
+     */
+    fun translateCharacters(mangaId: Long): Preference<List<SeriesCharacter>> =
+        preferenceStore.getObjectFromString(
+            key = "pref_translate_characters_$mangaId",
+            defaultValue = emptyList(),
+            serializer = ::formatCharacters,
+            deserializer = ::parseCharacters,
+        )
+
+    private fun parseCharacters(value: String): List<SeriesCharacter> = value.lineSequence()
+        .map { it.trim() }
+        .filter { it.length > 1 }
+        .mapNotNull { line ->
+            val name = line.substring(1)
+            if (name.isBlank()) null else SeriesCharacter(name, isFemale = line[0] == 'f')
+        }
+        .toList()
+
+    private fun formatCharacters(characters: List<SeriesCharacter>): String =
+        characters.joinToString("\n") { "${if (it.isFemale) "f" else "m"}${it.name}" }
 
     val defaultReadingMode: Preference<Int> = preferenceStore.getInt(
         "pref_default_reading_mode_key",

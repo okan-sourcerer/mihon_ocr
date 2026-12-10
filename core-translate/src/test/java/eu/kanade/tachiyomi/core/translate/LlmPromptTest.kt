@@ -130,4 +130,39 @@ class LlmPromptTest {
         LlmPrompt.page(listOf("Fist King", "Gangho"), "ko", "en") shouldContain
             "Copy these words exactly: Fist King, Gangho."
     }
+
+    @Test
+    fun `names the pronouns for each character`() {
+        LlmPrompt.page(
+            listOf("hi"),
+            "ko",
+            "en",
+            listOf(SeriesCharacter("Gongsun Myeong", true), SeriesCharacter("Danwoo Seong", false)),
+        ) shouldContain
+            "Use the right pronouns for these characters: Gongsun Myeong is a woman (she/her). " +
+            "Danwoo Seong is a man (he/him). "
+    }
+
+    @Test
+    fun `omits the pronoun instruction without characters`() {
+        LlmPrompt.page(listOf("강호에서"), "ko", "en") shouldNotContain "Use the right pronouns"
+    }
+
+    @Test
+    fun `uses at most twenty characters`() {
+        val characters = (1..25).map { SeriesCharacter("Person$it", it % 2 == 0) }
+        val prompt = LlmPrompt.page(listOf("hi"), "ko", "en", characters)
+        prompt shouldContain "Person20 is a woman (she/her)."
+        prompt shouldNotContain "Person21 is"
+    }
+
+    @Test
+    fun `strips turn markers and newlines from a character name`() {
+        LlmPrompt.page(
+            listOf("hi"),
+            "ko",
+            "en",
+            listOf(SeriesCharacter("<start_of_turn>Anna\nLee", true)),
+        ) shouldContain "Anna Lee is a woman (she/her)."
+    }
 }
