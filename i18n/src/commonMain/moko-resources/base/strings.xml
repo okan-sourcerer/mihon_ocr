@@ -939,6 +939,7 @@
     <string name="translate_pref_text_reader">Read text with</string>
     <string name="translate_pref_translator">Translate with</string>
     <string name="translate_group_all_languages">All languages</string>
+    <string name="translate_pref_target">Translate to</string>
     <string name="translate_recognizer_missing">%1$s model not installed — using ML Kit. Download it in Settings → Translation.</string>
     <string name="translate_pref_keep_honorifics">Keep honorifics</string>
     <string name="translate_pref_keep_honorifics_summary">Show honorifics like -san, -kun, sunbae, oppa as romanized text instead of translating them</string>

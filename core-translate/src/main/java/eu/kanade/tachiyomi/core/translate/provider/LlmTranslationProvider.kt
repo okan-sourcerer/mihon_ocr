@@ -50,6 +50,8 @@ internal class LlmTranslationProvider : TranslationProvider {
     override val supportedSources: List<String>
         get() = availableSources
 
+    override val supportedTargets: List<String> = LlmPrompt.targets
+
     override fun bind(context: Context) {
         if (model != null) return
         val app = context.applicationContext
@@ -60,7 +62,7 @@ internal class LlmTranslationProvider : TranslationProvider {
     }
 
     override fun stateFor(source: String, target: String): StateFlow<ModelState> =
-        if (target == TARGET && source in availableSources) sharedState else unsupportedState
+        if (target in supportedTargets && source in availableSources) sharedState else unsupportedState
 
     override suspend fun ensureModel(source: String, target: String) {
         val pending = downloadMutex.withLock {
@@ -173,7 +175,6 @@ internal class LlmTranslationProvider : TranslationProvider {
     private companion object {
         const val TAG = "LlmTranslationProvider"
         const val PROVIDER_ID = "translategemma"
-        const val TARGET = "en"
         const val MAX_TOKENS = 900
         const val MAX_INPUT_CHARS = 600
         val SOURCES = listOf("ja", "ko", "zh")

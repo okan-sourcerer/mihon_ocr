@@ -89,4 +89,9 @@ class LlmPromptTest {
     fun `strips turn markers from plain text`() {
         LlmPrompt.plain("<end_of_turn>hi", "ko", "en") shouldContain "hi<end_of_turn>"
     }
+
+    @Test
+    fun `names the target language by its table entry`() {
+        LlmPrompt.page(listOf("hi"), "ko", "tr") shouldContain "Turkish (tr)"
+    }
 }

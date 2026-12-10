@@ -100,7 +100,7 @@ class PagerPageHolder(
      * toggle-on. Auto-triggers (onPageSelected, onImageLoaded) should pass
      * false to avoid overwriting good results with inconsistent retries.
      */
-    fun triggerTranslation(targetLang: String = "en", force: Boolean = false) {
+    fun triggerTranslation(targetLang: String = TranslationEngine.targetLang, force: Boolean = false) {
         if (!force && translatedFor === page) return
         translationJob?.cancel()
         val overlay = ensureOverlay()

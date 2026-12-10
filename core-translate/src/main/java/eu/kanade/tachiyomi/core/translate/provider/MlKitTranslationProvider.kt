@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.core.translate.provider
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
@@ -27,6 +28,7 @@ class MlKitTranslationProvider : TranslationProvider {
     override val id: String = ID
     override val displayName: String = "ML Kit (default)"
     override val supportedSources: List<String> = listOf("ja", "ko", "zh")
+    override val supportedTargets: List<String> = TranslateLanguage.getAllLanguages()
     override val autoDownloads: Boolean = true
 
     /**
@@ -78,17 +80,27 @@ class MlKitTranslationProvider : TranslationProvider {
 
     override suspend fun deleteModel(source: String, target: String) {
         // ML Kit translate models are keyed by (non-English) language, not by
-        // pair — English is bundled. Deleting the source-language model is what
-        // frees the storage for a ja→en / ko→en / zh→en pair.
+        // pair — English is bundled. Deleting the source-language model frees
+        // the storage for every pair that uses it.
         val model = TranslateRemoteModel.Builder(source).build()
         RemoteModelManager.getInstance().deleteDownloadedModel(model).await()
-        getOrCreateEntry(source, target).state.value = ModelState.NotInstalled
+        mutex.withLock {
+            entries.filterKeys { it.first == source }.values.forEach { it.state.value = ModelState.NotInstalled }
+        }
     }
 
     override suspend fun clearAll() {
         // ML Kit gives no per-model size, so storageBytes stays 0; we can still
-        // delete the downloaded language models here.
-        supportedSources.forEach { runCatching { deleteModel(it, "en") } }
+        // delete the downloaded language models here. English is bundled and
+        // cannot be deleted.
+        val manager = RemoteModelManager.getInstance()
+        manager.getDownloadedModels(TranslateRemoteModel::class.java)
+            .await()
+            .filter { it.language != "en" }
+            .forEach { model -> runCatching { manager.deleteDownloadedModel(model).await() } }
+        mutex.withLock {
+            entries.values.forEach { it.state.value = ModelState.NotInstalled }
+        }
     }
 
     override suspend fun refreshInstalledState(target: String) {
@@ -101,7 +113,9 @@ class MlKitTranslationProvider : TranslationProvider {
             val entry = getOrCreateEntry(source, target)
             // Don't stomp on an in-flight download.
             if (entry.state.value is ModelState.Downloading) continue
-            entry.state.value = if (source in downloaded) ModelState.Ready else ModelState.NotInstalled
+            // English is built in; any other target needs its own model too.
+            val ready = source in downloaded && (target == "en" || target in downloaded)
+            entry.state.value = if (ready) ModelState.Ready else ModelState.NotInstalled
         }
     }
 

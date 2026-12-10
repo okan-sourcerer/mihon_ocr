@@ -42,6 +42,9 @@ interface TranslationProvider {
      */
     val supportedSources: List<String>
 
+    /** Target languages this provider can translate into. */
+    val supportedTargets: List<String> get() = listOf("en")
+
     /** True when a single model serves every source language. */
     val hasSharedModel: Boolean get() = false
 

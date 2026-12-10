@@ -51,7 +51,7 @@ class TranslateMangaInfo(
 
     /** The `provider:target` identity [sourceLang] translations are currently produced under. */
     private fun currentConfig(sourceLang: String): String =
-        MangaTranslation.configOf(TranslationEngine.providerFor(sourceLang).id, TARGET_LANG)
+        MangaTranslation.configOf(TranslationEngine.providerFor(sourceLang).id, TranslationEngine.targetLang)
 
     /**
      * True if [manga] has a cached translation that no longer matches its current
@@ -81,7 +81,7 @@ class TranslateMangaInfo(
 
         // Bail before translating if the provider can't yet serve this pair, so
         // the caller can prompt for the download instead of failing silently.
-        if (TranslationEngine.needsDownload(sourceLang, TARGET_LANG)) {
+        if (TranslationEngine.needsDownload(sourceLang, TranslationEngine.targetLang)) {
             return Result.ModelRequired(sourceLang)
         }
 
@@ -127,7 +127,7 @@ class TranslateMangaInfo(
         // without the context of the ones around it.
         val maxChars = TranslationEngine.providerFor(sourceLang).maxInputChars
         val translated = TextChunker.translate(text, maxChars) { chunk ->
-            TranslationEngine.translateText(chunk, sourceLang, TARGET_LANG)
+            TranslationEngine.translateText(chunk, sourceLang, TranslationEngine.targetLang)
         }
         if (translated.isBlank() || translated.trim() == text.trim()) return null
         return translated
@@ -149,10 +149,5 @@ class TranslateMangaInfo(
         val provider = TranslationEngine.providerFor(detected)
         val supported = provider.supportedSources.ifEmpty { TranslationEngine.SUPPORTED_SOURCE_LANGS }
         return detected.takeIf { it in supported }
-    }
-
-    private companion object {
-        /** Matches the reader's target language. */
-        const val TARGET_LANG = "en"
     }
 }

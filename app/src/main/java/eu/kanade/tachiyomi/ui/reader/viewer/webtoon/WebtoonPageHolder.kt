@@ -266,7 +266,7 @@ class WebtoonPageHolder(
      * and posts results to this holder's [TranslationOverlayView]. Mirrors
      * [eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerPageHolder.triggerTranslation].
      */
-    fun triggerTranslation(targetLang: String = "en", force: Boolean = false) {
+    fun triggerTranslation(targetLang: String = TranslationEngine.targetLang, force: Boolean = false) {
         val activePage = page ?: return
         if (!force) {
             // Already have a good translation for this page → nothing to do.

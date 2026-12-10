@@ -51,7 +51,7 @@ fun TranslationDownloadDialog(
     if (!visible) return
 
     var downloading by remember { mutableStateOf(false) }
-    val target = LANG_ENGLISH
+    val target = TranslationEngine.targetLang
     val sources = remember { listOf(LANG_JAPANESE, LANG_KOREAN, LANG_CHINESE) }
 
     AlertDialog(
@@ -105,7 +105,6 @@ fun TranslationDownloadDialog(
     }
 }
 
-private const val LANG_ENGLISH = "en"
 private const val LANG_JAPANESE = "ja"
 private const val LANG_KOREAN = "ko"
 private const val LANG_CHINESE = "zh"

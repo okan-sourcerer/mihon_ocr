@@ -342,7 +342,9 @@ class ReaderActivity : BaseActivity() {
                 onSelected = { lang ->
                     viewModel.setTranslateSourceLang(lang)
                     viewModel.setTranslateLanguagePickerOpen(false)
-                    if (lang != TranslationEngine.SOURCE_AUTO && TranslationEngine.needsDownload(lang, "en")) {
+                    if (lang != TranslationEngine.SOURCE_AUTO &&
+                        TranslationEngine.needsDownload(lang, TranslationEngine.targetLang)
+                    ) {
                         // Chosen language's model isn't installed — send the user
                         // straight to the management screen to download it.
                         startActivity(
@@ -820,7 +822,8 @@ class ReaderActivity : BaseActivity() {
             if (provider.autoDownloads) {
                 !readerPreferences.translateModelsConsented.get()
             } else {
-                provider.stateFor(src, "en").value !is eu.kanade.tachiyomi.core.translate.ModelState.Ready
+                provider.stateFor(src, TranslationEngine.targetLang)
+                    .value !is eu.kanade.tachiyomi.core.translate.ModelState.Ready
             }
         }
 

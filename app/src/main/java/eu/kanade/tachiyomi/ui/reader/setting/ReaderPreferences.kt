@@ -73,6 +73,8 @@ class ReaderPreferences(
     val translateModelsConsented: Preference<Boolean> =
         preferenceStore.getBoolean("pref_translate_models_consented", false)
 
+    val translateTarget: Preference<String> = preferenceStore.getString("pref_translate_target", "en")
+
     /**
      * [eu.kanade.tachiyomi.core.translate.ocr.TextReader] id for source language [lang].
      * Japanese and Chinese start from the old single detector + recognizer choice.
@@ -96,11 +98,24 @@ class ReaderPreferences(
 
     /** Hands the translation choices to [TranslationEngine], which keeps them for the process. */
     fun applyTranslationSettings() {
+        TranslationEngine.setTargetLang(translateTarget.get())
         TranslationEngine.SUPPORTED_SOURCE_LANGS.forEach { lang ->
             TranslationEngine.setTextReader(lang, translateTextReader(lang).get())
+            val providers = TranslationEngine.providersFor(lang)
+            val stored = translateProvider(lang).get()
+            // OPUS only translates into English and TranslateGemma needs a capable phone,
+            // so the stored choice may not serve this target; show what is really used.
+            if (providers.none { it.id == stored }) {
+                translateProvider(lang).set(providers.first().id)
+            }
             TranslationEngine.setProvider(lang, translateProvider(lang).get())
         }
         TranslationEngine.setKeepHonorifics(translateKeepHonorifics.get())
+    }
+
+    fun setTranslateTarget(code: String) {
+        translateTarget.set(code)
+        applyTranslationSettings()
     }
 
     /** Keep CJK honorifics (san/kun/sunbae/…) as romanized forms in translations. */

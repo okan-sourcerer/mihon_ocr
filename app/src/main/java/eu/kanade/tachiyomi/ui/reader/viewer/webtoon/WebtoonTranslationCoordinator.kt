@@ -88,7 +88,7 @@ internal class WebtoonTranslationCoordinator(private val viewer: WebtoonViewer) 
         val loBlk = lo.blocks[li]
         val joined = SourceScript.joinLines(listOf(upBlk.originalText, loBlk.originalText), upBlk.sourceLang)
         val merged = runCatching {
-            TranslationEngine.translateBubble(joined, upBlk.sourceLang, TARGET)
+            TranslationEngine.translateBubble(joined, upBlk.sourceLang, TranslationEngine.targetLang)
         }.getOrNull() ?: return
 
         val upH = upBlk.boundingBox.height().toFloat()
@@ -192,8 +192,6 @@ internal class WebtoonTranslationCoordinator(private val viewer: WebtoonViewer) 
          * behind any rendering/throughput issue).
          */
         private const val STITCH_ENABLED = true
-
-        private const val TARGET = "en"
 
         /**
          * A cluster counts as edge-touching if within this fraction of page

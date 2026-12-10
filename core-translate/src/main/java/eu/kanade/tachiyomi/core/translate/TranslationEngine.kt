@@ -107,6 +107,23 @@ object TranslationEngine {
     private val textReaders = ConcurrentHashMap<String, TextReader>()
     private val providers = ConcurrentHashMap<String, TranslationProvider>()
 
+    /** The language everything is translated into. */
+    @Volatile
+    var targetLang: String = "en"
+        private set
+
+    fun setTargetLang(code: String) {
+        targetLang = code
+    }
+
+    /** Target languages offered by the providers that have downloadable sources. */
+    val targetLanguages: List<String>
+        get() = availableProviders
+            .filter { it.supportedSources.isNotEmpty() }
+            .flatMap { it.supportedTargets }
+            .distinct()
+            .filterNot { it in SUPPORTED_SOURCE_LANGS }
+
     /** Text readers that can read [lang]. */
     fun textReadersFor(lang: String): List<TextReader> =
         TextReader.entries.filter { reader ->
@@ -121,9 +138,9 @@ object TranslationEngine {
         if (textReaders.put(lang, match) != match) tlog(TAG) { "text reader for $lang → ${match.id}" }
     }
 
-    /** Translators that have a model for [lang]. */
+    /** Translators that have a model for [lang] and support the current target. */
     fun providersFor(lang: String): List<TranslationProvider> =
-        availableProviders.filter { lang in it.supportedSources }
+        availableProviders.filter { lang in it.supportedSources && targetLang in it.supportedTargets }
 
     fun providerFor(lang: String): TranslationProvider = providers[lang] ?: availableProviders.first()
 
@@ -166,7 +183,14 @@ object TranslationEngine {
             val stillUsed = provider.hasSharedModel &&
                 provider != providerFor(lang) &&
                 SUPPORTED_SOURCE_LANGS.any { other -> other != lang && providerFor(other) == provider }
-            if (!stillUsed) runCatching { provider.deleteModel(lang, target) }
+            // A provider without the target still owns the source model; delete
+            // it under one of its own targets.
+            val providerTarget = if (target in provider.supportedTargets) {
+                target
+            } else {
+                provider.supportedTargets.firstOrNull() ?: "en"
+            }
+            if (!stillUsed) runCatching { provider.deleteModel(lang, providerTarget) }
         }
         recognizers.forEach { runCatching { it.deleteModel(lang) } }
     }

@@ -36,12 +36,12 @@ import mihon.icons.materialsymbols.rounded.Delete
 import mihon.icons.materialsymbols.rounded.Download
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import java.text.Collator
+import java.util.Locale
 import tachiyomi.presentation.core.util.collectAsState as collectPreferenceAsState
 
 @Serializable
 data object SettingsTranslateScreen : SearchableSettings {
-
-    private const val TARGET = "en"
 
     @ReadOnlyComposable
     @Composable
@@ -51,16 +51,17 @@ data object SettingsTranslateScreen : SearchableSettings {
     override fun getPreferences(): List<Preference> {
         val context = LocalContext.current
         val readerPref = remember { context.appGraph.readerPreferences }
+        val target by readerPref.translateTarget.collectPreferenceAsState()
 
         // Reconcile model states with what's actually installed when the screen
         // opens (e.g. downloaded in a prior session).
-        LaunchedEffect(Unit) {
-            TranslationEngine.availableProviders.forEach { runCatching { it.refreshInstalledState(TARGET) } }
+        LaunchedEffect(target) {
+            TranslationEngine.availableProviders.forEach { runCatching { it.refreshInstalledState(target) } }
             TranslationEngine.refreshRecognizerStates()
         }
 
         val languageGroups = TranslationEngine.SUPPORTED_SOURCE_LANGS.map { lang ->
-            languageGroup(readerPref, lang)
+            languageGroup(readerPref, lang, target)
         }
 
         val keepHonorifics = Preference.PreferenceItem.SwitchPreference(
@@ -89,16 +90,31 @@ data object SettingsTranslateScreen : SearchableSettings {
                 }
             }
 
-        val sharedGroup = Preference.PreferenceGroup(
-            title = stringResource(MR.strings.translate_group_all_languages),
-            preferenceItems = (detectorRows + keepHonorifics + autoTranslateInfo).toImmutableList(),
+        val translateTargetPref = Preference.PreferenceItem.ListPreference(
+            preference = readerPref.translateTarget,
+            entries = TranslationEngine.targetLanguages
+                .map { it to targetLanguageName(it) }
+                .sortedWith(compareBy(Collator.getInstance(Locale.getDefault())) { it.second })
+                .toMap()
+                .toImmutableMap(),
+            title = stringResource(MR.strings.translate_pref_target),
+            onValueChanged = { code ->
+                readerPref.setTranslateTarget(code)
+                true
+            },
         )
 
-        return languageGroups + sharedGroup
+        val sharedGroup = Preference.PreferenceGroup(
+            title = stringResource(MR.strings.translate_group_all_languages),
+            preferenceItems = (listOf(translateTargetPref) + detectorRows + keepHonorifics + autoTranslateInfo)
+                .toImmutableList(),
+        )
+
+        return listOf(sharedGroup) + languageGroups
     }
 
     @Composable
-    private fun languageGroup(readerPref: ReaderPreferences, lang: String): Preference.PreferenceGroup {
+    private fun languageGroup(readerPref: ReaderPreferences, lang: String, target: String): Preference.PreferenceGroup {
         val textReaderPref = remember(lang) { readerPref.translateTextReader(lang) }
         val providerPref = remember(lang) { readerPref.translateProvider(lang) }
 
@@ -133,7 +149,7 @@ data object SettingsTranslateScreen : SearchableSettings {
         val models = Preference.PreferenceItem.CustomPreference(title = "models_$lang") {
             val textReaderId by textReaderPref.collectPreferenceAsState()
             val providerId by providerPref.collectPreferenceAsState()
-            LanguageModelRow(lang, choiceKey = textReaderId to providerId)
+            LanguageModelRow(lang, target, choiceKey = textReaderId to providerId to target)
         }
 
         return Preference.PreferenceGroup(
@@ -147,16 +163,16 @@ data object SettingsTranslateScreen : SearchableSettings {
      * [choiceKey] changes whenever either choice does, so the state is rebuilt.
      */
     @Composable
-    private fun LanguageModelRow(lang: String, choiceKey: Any) {
+    private fun LanguageModelRow(lang: String, target: String, choiceKey: Any) {
         val scope = rememberCoroutineScope()
-        val stateFlow = remember(choiceKey) { TranslationEngine.languageState(lang, TARGET) }
+        val stateFlow = remember(choiceKey) { TranslationEngine.languageState(lang, target) }
         val state by stateFlow.collectAsState(initial = ModelState.NotInstalled)
 
         ModelRow(
             label = statusLabel(state, langName(lang)),
             state = state,
-            onDownload = { scope.launch { runCatching { TranslationEngine.ensureLanguage(lang, TARGET) } } },
-            onDelete = { scope.launch { TranslationEngine.deleteLanguage(lang, TARGET) } },
+            onDownload = { scope.launch { runCatching { TranslationEngine.ensureLanguage(lang, target) } } },
+            onDelete = { scope.launch { TranslationEngine.deleteLanguage(lang, target) } },
         )
     }
 
@@ -241,6 +257,10 @@ data object SettingsTranslateScreen : SearchableSettings {
         "translategemma" -> stringResource(MR.strings.translate_provider_hint_translategemma)
         else -> null
     }
+
+    private fun targetLanguageName(code: String): String =
+        Locale.forLanguageTag(code).getDisplayLanguage(Locale.getDefault())
+            .replaceFirstChar { it.uppercase() }
 
     @Composable
     private fun langName(code: String): String = when (code) {
