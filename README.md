@@ -35,22 +35,70 @@ Discover and read manga, webtoons, comics, and more – easier than ever on your
 
 ## What this fork adds
 
-On-device, offline **OCR translation** built into the reader — it detects the text on a page, translates it, and draws the translation in place over the original art. No servers; every model runs locally on your device.
+**Translation inside the reader, on your phone.** Mihon OCR finds the text on a page, translates it and draws the translation over the original art. Everything runs on the device: no account, no server, and the pages never leave your phone. It reads **Japanese, Korean and Chinese** and translates into English or one of about 50 other languages.
 
 <div align="left">
 
-* **In-reader translation overlay** — masks the original text, samples the bubble's background colour, and renders auto-sized translated text with a contrasting outline so it stays readable on any art. Works in both the paged and webtoon (continuous) viewers; webtoon mode stitches bubbles that span a page break.
-* **Pluggable pipeline**, configurable in *Settings → Translation*:
-    * *Text detection*: ML Kit (bundled) or **Comic Text Detector** (downloadable, manga-trained, higher recall).
-    * *Text recognition*: ML Kit (bundled) or **PaddleOCR** (downloadable per language; also reads vertical Japanese/Chinese).
-    * *Translation*: ML Kit (bundled) or **OPUS-MT** (downloadable, higher quality; full and lightweight variants).
-* **Languages**: Japanese, Korean, and Chinese → English, with automatic source-language detection or a per-series override.
-* **Honorific preservation** (optional) — keeps terms like *-san*, *-kun*, *senpai*, *sunbae*, *oppa*, *noona* romanized instead of letting them get dropped in translation.
-* **Per-language model management** — download or delete each model, and clear all translation data, from settings.
+* Works in the paged reader and in long strip. In long strip, a speech bubble cut between two pages is read as one.
+* Choose per language how text is read and which translator is used (Settings → Translation).
+* Keeps honorifics (-san, sunbae, oppa) and, with TranslateGemma, genre terms (Murim, dantian, Golden Core).
+* A character list per series (reader menu → Characters…) tells TranslateGemma who is "he" and who is "she".
+* Translates series titles and descriptions too.
 
 </div>
 
-> ⚠️ Experimental and a personal project: translation quality depends on the source art and the models you enable, and it's currently focused on CJK → English.
+> ⚠️ Experimental, personal project. Machine translation makes mistakes, especially with slang, puns and lines that leave out who is speaking.
+
+## Translation guide
+
+<div align="left">
+
+Translating a page takes two steps: **reading** the text off the image, then **translating** it. You choose both per source language in *Settings → Translation*. A good reader matters as much as a good translator: a translator can't fix text that was read wrong.
+
+### Reading the text
+
+| Option | Download | Speed | Best for |
+| --- | --- | --- | --- |
+| **ML Kit** (default) | none | about 0.1 s per page | Most pages, especially webtoons and manhwa |
+| **Comic Text Detector + PaddleOCR** | 95 MB detector + 13 MB (Korean) or 85 MB (Japanese and Chinese) | about 5–10 s per page | Vertical Japanese text, glowing or outlined captions |
+| **Comic Text Detector + ML Kit** | 95 MB detector | about 5–10 s per page | Rarely the best choice: it misses more than either of the others |
+
+*Comic Text Detector* is a model trained on comics that finds where the text is, even on busy art. *PaddleOCR* then reads each piece it found and handles vertical lines. The detector is a large model, which makes these two options slow: on a Snapdragon 8 Elite Gen 5 phone a page takes about 5–10 seconds to read, against 0.1 seconds with ML Kit. Use them for the pages ML Kit gets wrong, not by default.
+
+On a clean Korean webtoon chapter (84 lines), ML Kit read 97.7 % of the characters right, Detector + PaddleOCR 88.3 % and Detector + ML Kit 76.6 %. On harder lettering it is the other way round:
+
+![Glowing caption read by ML Kit and by Comic Text Detector + PaddleOCR](.github/assets/translation/readers-busy.png)
+
+![Vertical Japanese read by ML Kit and by Comic Text Detector + PaddleOCR](.github/assets/translation/readers-vertical.png)
+
+### Translating
+
+| Option | Download | Languages | What to expect |
+| --- | --- | --- | --- |
+| **ML Kit** | about 30 MB per language, automatic | many | Fast, but literal and often rough |
+| **OPUS-MT** | 400 MB per language | into English only | Better than ML Kit sentence by sentence |
+| **OPUS-MT Light** | 150 MB per language | into English only | A smaller OPUS-MT, a little rougher |
+| **TranslateGemma 4B** | 2.5 GB once, for all languages | about 50 | Most natural. Translates the whole page at once, so lines that belong together stay together. Keeps genre terms and uses the character list. Needs a 64-bit phone with 6 GB of memory or more; about 1.5 s per page on a Snapdragon 8 Elite Gen 5 phone |
+
+![The same page translated by ML Kit, OPUS-MT Light and TranslateGemma](.github/assets/translation/translators.png)
+
+No translator is always right: here TranslateGemma turns "I left first" into "he left earlier", where ML Kit is closer.
+
+### What should I pick?
+
+* **Korean or Chinese webtoons:** read with ML Kit, translate with TranslateGemma if your phone can run it, ML Kit otherwise.
+* **Japanese manga (vertical text):** read with Comic Text Detector + PaddleOCR, translate with TranslateGemma or OPUS-MT.
+* **A page that comes out as nonsense:** first switch the reader for that language. Most bad translations start with text that was read wrong.
+* **A phone with 4 GB of memory or less:** ML Kit for both, or OPUS-MT Light for Japanese.
+
+### Other settings
+
+* **Translate to:** the language you read in. OPUS-MT only translates into English and disappears from the list for other languages.
+* **Keep honorifics and genre terms:** keeps -san, -kun, sunbae, oppa as they are. TranslateGemma also keeps genre terms.
+* **Translation language** (reader menu): which language a series is written in, if detection guesses wrong.
+* **Characters…** (reader menu, TranslateGemma only): names with he or she, for lines that don't say who is meant.
+
+</div>
 
 ## Contributing
 
