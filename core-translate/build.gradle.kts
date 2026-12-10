@@ -10,6 +10,23 @@ android {
         // Needed for BuildConfig.DEBUG, used to gate diagnostic logging.
         buildConfig = true
     }
+
+    defaultConfig {
+        externalNativeBuild {
+            cmake {
+                abiFilters("arm64-v8a", "x86_64")
+                // An unoptimized llama.cpp is unusably slow in debug builds.
+                arguments("-DCMAKE_BUILD_TYPE=Release")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 }
 
 kotlin {

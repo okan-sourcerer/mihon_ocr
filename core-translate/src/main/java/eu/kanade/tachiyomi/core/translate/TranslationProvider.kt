@@ -1,5 +1,10 @@
 package eu.kanade.tachiyomi.core.translate
 
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -37,6 +42,12 @@ interface TranslationProvider {
      */
     val supportedSources: List<String>
 
+    /** True when a single model serves every source language. */
+    val hasSharedModel: Boolean get() = false
+
+    /** True when the model copies romanized honorifics written into the source but drops sentinels. */
+    val keepsRomanizedWords: Boolean get() = false
+
     /**
      * Largest chunk of text, in characters, that should be handed to
      * [translate] in one call. Used by [TextChunker] when splitting long input
@@ -49,6 +60,9 @@ interface TranslationProvider {
      * that budget truncates the result mid-sentence.
      */
     val maxInputChars: Int get() = TextChunker.DEFAULT_MAX_CHARS
+
+    /** Bind the provider to an application context before use. Default no-op. */
+    fun bind(context: Context) {}
 
     /**
      * Observable state for a specific source→target pair. The UI binds to
@@ -94,6 +108,24 @@ interface TranslationProvider {
      * call [ensureModel] internally if the model is not ready.
      */
     suspend fun translate(text: String, source: String, target: String): String
+
+    /**
+     * Translate one page's bubbles, given in reading order, returning the same
+     * size and order. A text that fails to translate comes back unchanged.
+     */
+    suspend fun translateAll(texts: List<String>, source: String, target: String): List<String> {
+        return coroutineScope {
+            texts.map { text ->
+                async {
+                    runCatching { translate(text, source, target) }.getOrElse { error ->
+                        if (error is CancellationException) throw error
+                        Log.w("TranslationProvider", "translateAll failed: ${error.message}")
+                        text
+                    }
+                }
+            }.map { it.await() }
+        }
+    }
 }
 
 sealed class ModelState {

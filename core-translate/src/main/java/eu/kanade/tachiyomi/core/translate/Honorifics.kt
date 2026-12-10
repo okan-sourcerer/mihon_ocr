@@ -160,6 +160,12 @@ internal object Honorifics {
     private fun Char.isNameChar(): Boolean =
         code in 0x4E00..0x9FFF || code in 0x3400..0x4DBF || code in 0x30A1..0x30FC
 
+    /** Replace honorifics in [text] with their romanized forms, in place. */
+    fun romanize(text: String, lang: String): String {
+        val protected = protect(text, lang)
+        return restore(protected.text, protected.restore)
+    }
+
     /** Swap sentinels in [text] back to their romanized honorifics. */
     fun restore(text: String, restore: Map<String, String>): String {
         if (restore.isEmpty()) return text

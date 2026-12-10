@@ -922,7 +922,7 @@
     <string name="translate_model_missing">%1$s translation model not installed — open Translation settings to download</string>
     <string name="translate_model_dialog_title">Translation model</string>
     <string name="translate_download_dialog_title">Download translation models?</string>
-    <string name="translate_download_dialog_body">Translation needs to download ~90 MB of on-device models (Japanese, Korean, Chinese → English). This is a one-time download. Continue?</string>
+    <string name="translate_download_dialog_body">Translation needs to download on-device models for the translators chosen in Settings → Translation: about 90 MB with ML Kit, up to 2.5 GB with TranslateGemma. This is a one-time download. Continue?</string>
     <string name="translate_action_download">Download</string>
     <string name="translate_action_downloading">Downloading…</string>
     <string name="translate_status_ready">Ready</string>
@@ -930,6 +930,7 @@
     <string name="translate_provider_hint_mlkit">On-device, ~30 MB/pair, fast, lower quality</string>
     <string name="translate_provider_hint_opus">~400 MB/pair, better quality</string>
     <string name="translate_provider_hint_opus_light">~150 MB/pair, smaller and faster, slight quality drop</string>
+    <string name="translate_provider_hint_translategemma">2.5 GB for all languages, best quality, several seconds per page</string>
     <string name="translate_lang_japanese">Japanese</string>
     <string name="translate_lang_korean">Korean</string>
     <string name="translate_lang_chinese">Chinese</string>

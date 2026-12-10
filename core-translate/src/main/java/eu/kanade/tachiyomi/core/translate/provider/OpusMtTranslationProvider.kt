@@ -74,7 +74,7 @@ class OpusMtTranslationProvider internal constructor(
     private val ortEnv: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
 
     /** Must be called once at app startup with an application context. */
-    fun bind(context: Context) {
+    override fun bind(context: Context) {
         if (storage != null) return
         val appContext = context.applicationContext
         val s = OpusModelStorage(appContext, variant)

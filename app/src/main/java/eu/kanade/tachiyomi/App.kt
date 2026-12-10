@@ -204,13 +204,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
         initializeMigrator()
 
-        // Bind every OPUS-MT provider (full + quantized) to the application
-        // context so their model storage paths resolve. Cheap — just creates a
-        // dir if needed.
-        eu.kanade.tachiyomi.core.translate.TranslationEngine.availableProviders
-            .filterIsInstance<eu.kanade.tachiyomi.core.translate.provider.OpusMtTranslationProvider>()
-            .forEach { it.bind(this) }
-        // Bind OCR engines (Comic Text Detector model storage) likewise.
+        // Bind translators and OCR engines to the application context so their model storage paths resolve.
+        eu.kanade.tachiyomi.core.translate.TranslationEngine.availableProviders.forEach { it.bind(this) }
         eu.kanade.tachiyomi.core.translate.TranslationEngine.bindOcr(this)
         readerPreferences.applyTranslationSettings()
     }

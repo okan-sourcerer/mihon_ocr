@@ -3,7 +3,6 @@ package eu.kanade.tachiyomi.core.translate
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.util.Log
 import com.google.mlkit.nl.translate.TranslateLanguage
 import eu.kanade.tachiyomi.core.translate.ocr.CtdOcrEngine
 import eu.kanade.tachiyomi.core.translate.ocr.LineInfo
@@ -17,13 +16,12 @@ import eu.kanade.tachiyomi.core.translate.ocr.PaddleRecognizer
 import eu.kanade.tachiyomi.core.translate.ocr.TextReader
 import eu.kanade.tachiyomi.core.translate.ocr.TextRecognizer
 import eu.kanade.tachiyomi.core.translate.ocr.isOrientationAmbiguous
+import eu.kanade.tachiyomi.core.translate.provider.LlmTranslationProvider
 import eu.kanade.tachiyomi.core.translate.provider.MlKitTranslationProvider
 import eu.kanade.tachiyomi.core.translate.provider.NllbTranslationProvider
 import eu.kanade.tachiyomi.core.translate.provider.OpusMtTranslationProvider
 import eu.kanade.tachiyomi.core.translate.provider.opus.OpusVariant
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -163,7 +161,13 @@ object TranslationEngine {
      * shared detector model stays.
      */
     suspend fun deleteLanguage(lang: String, target: String) {
-        availableProviders.forEach { runCatching { it.deleteModel(lang, target) } }
+        availableProviders.forEach { provider ->
+            // A shared model must stay while another supported language still points at it.
+            val stillUsed = provider.hasSharedModel &&
+                provider != providerFor(lang) &&
+                SUPPORTED_SOURCE_LANGS.any { other -> other != lang && providerFor(other) == provider }
+            if (!stillUsed) runCatching { provider.deleteModel(lang, target) }
+        }
         recognizers.forEach { runCatching { it.deleteModel(lang) } }
     }
 
@@ -210,6 +214,7 @@ object TranslationEngine {
         MlKitTranslationProvider(),
         OpusMtTranslationProvider(OpusVariant.FP32),
         OpusMtTranslationProvider(OpusVariant.QUANTIZED),
+        LlmTranslationProvider(),
         NllbTranslationProvider(),
     )
 
@@ -223,28 +228,61 @@ object TranslationEngine {
     }
 
     /**
-     * Translate via [provider], optionally protecting CJK honorifics so they
-     * survive as romanized forms instead of being dropped/mistranslated.
+     * Translate a page's texts via [provider] in one call, optionally protecting
+     * CJK honorifics so they survive as romanized forms instead of being
+     * dropped/mistranslated.
      */
-    private suspend fun translateProtected(
+    private suspend fun translateAllProtected(
         provider: TranslationProvider,
-        text: String,
+        texts: List<String>,
         source: String,
         target: String,
-    ): String {
-        if (!keepHonorifics) return provider.translate(text, source, target)
-        val protectedText = Honorifics.protect(text, source)
-        if (protectedText.restore.isEmpty()) return provider.translate(text, source, target)
-        val out = provider.translate(protectedText.text, source, target)
-        return Honorifics.restore(out, protectedText.restore)
+    ): List<String> = withHonorifics(provider, texts, source) {
+        provider.translateAll(it, source, target)
     }
 
     /**
-     * Translate a raw string with [sourceLang]'s translator. Used by cross-page
-     * bubble stitching and series info translation.
+     * Translate running text such as series info with [sourceLang]'s translator.
+     * Dialogue goes through [recognizeAndTranslate] and [translateBubble].
      */
-    suspend fun translateText(text: String, sourceLang: String, targetLang: String): String =
-        translateProtected(providerFor(sourceLang), text, sourceLang, targetLang)
+    suspend fun translateText(text: String, sourceLang: String, targetLang: String): String {
+        val provider = providerFor(sourceLang)
+        return withHonorifics(provider, listOf(text), sourceLang) {
+            listOf(provider.translate(it.single(), sourceLang, targetLang))
+        }.single()
+    }
+
+    /** Translate one speech bubble, or null when nothing was translated. */
+    suspend fun translateBubble(text: String, sourceLang: String, targetLang: String): String? {
+        val translated = translateAllProtected(providerFor(sourceLang), listOf(text), sourceLang, targetLang).single()
+        return if (translated == text) null else translated
+    }
+
+    private suspend fun withHonorifics(
+        provider: TranslationProvider,
+        texts: List<String>,
+        source: String,
+        translateTexts: suspend (List<String>) -> List<String>,
+    ): List<String> {
+        if (!keepHonorifics) return translateTexts(texts)
+        if (provider.keepsRomanizedWords) {
+            val romanized = texts.map { Honorifics.romanize(it, source) }
+            val translated = translateTexts(romanized)
+            return texts.mapIndexed { i, original ->
+                // An unchanged result is a pass-through of the romanized input; keep the
+                // original so the "translation unchanged" check still skips it.
+                if (translated[i] == romanized[i]) original else translated[i]
+            }
+        }
+        val protectedTexts = texts.map { Honorifics.protect(it, source) }
+        val translated = translateTexts(protectedTexts.map { it.text })
+        return texts.mapIndexed { i, original ->
+            val out = translated[i]
+            // An unchanged result is a pass-through of the protected input; keep the
+            // original so the "translation unchanged" check still skips it.
+            if (out == protectedTexts[i].text) original else Honorifics.restore(out, protectedTexts[i].restore)
+        }
+    }
 
     /** Total on-disk bytes used by all downloaded translation + OCR models. */
     suspend fun totalStorageBytes(): Long =
@@ -285,9 +323,30 @@ object TranslationEngine {
             "─── translate request: ${bitmap.width}x${bitmap.height} → $targetLang " +
                 "(src=${sourceLang ?: SOURCE_AUTO}) ───"
         }
-        val result = readPage(bitmap, sourceLang) ?: run {
+        val clusters = readAndCluster(bitmap, sourceLang) ?: return@withContext emptyList()
+        val detectedLang = clusters.sourceLang
+
+        // For providers that don't auto-download (OPUS/NLLB), bail loudly when the
+        // model for the (now-known) source language isn't installed — the caller
+        // surfaces a message instead of silently rendering the original.
+        if (needsDownload(detectedLang, targetLang)) {
+            tlog(TAG) { "model not installed for $detectedLang→$targetLang" }
+            throw TranslationModelNotReadyException(detectedLang)
+        }
+
+        translateClusters(clusters.clusterTexts, clusters.crossReads, detectedLang, bitmap, targetLang)
+    }
+
+    private class PageClusters(
+        val sourceLang: String,
+        val crossReads: List<LineInfo>,
+        val clusterTexts: List<ClusterText>,
+    )
+
+    private suspend fun readAndCluster(bitmap: Bitmap, pinnedLang: String?): PageClusters? {
+        val result = readPage(bitmap, pinnedLang) ?: run {
             tlog(TAG) { "no recognition result" }
-            return@withContext emptyList()
+            return null
         }
         val sourceLang = result.sourceLang
         val lines = result.lines
@@ -301,15 +360,7 @@ object TranslationEngine {
         // model for a page that has nothing translatable on it.
         if (lines.none { containsSourceScript(it.text) }) {
             tlog(TAG) { "no CJK source text on page — leaving original (no model prompt)" }
-            return@withContext emptyList()
-        }
-
-        // For providers that don't auto-download (OPUS/NLLB), bail loudly when the
-        // model for the (now-known) source language isn't installed — the caller
-        // surfaces a message instead of silently rendering the original.
-        if (needsDownload(sourceLang, targetLang)) {
-            tlog(TAG) { "model not installed for $sourceLang→$targetLang" }
-            throw TranslationModelNotReadyException(sourceLang)
+            return null
         }
 
         lines.forEachIndexed { i, line ->
@@ -334,84 +385,118 @@ object TranslationEngine {
         val clusters = clusterLines(readLines)
         tlog(TAG) { "clustered ${lines.size} lines → ${clusters.size} clusters" }
 
-        coroutineScope {
-            clusters.mapIndexed { ci, cluster ->
-                async {
-                    val orientation = cluster.orientation
-                    val sorted = cluster.lines.sortedInReadingOrder(orientation)
-                    // Furigana read as their own thin lines would add each reading a
-                    // second time to the source ("本当ほんとう"). Keep them as masks only.
-                    val furigana = if (sourceLang == TranslateLanguage.JAPANESE) {
-                        sorted.furigana(orientation)
-                    } else {
-                        emptySet()
-                    }
-                    val textLines = sorted.filterNot { it in furigana }.ifEmpty { sorted }
-                    if (furigana.isNotEmpty()) {
-                        tlog(TAG) {
-                            "  cluster[$ci] furigana kept out of the text: ${furigana.joinToString { "「${it.text}」" }}"
-                        }
-                    }
-                    val original = SourceScript.joinLines(textLines.map { it.text }, sourceLang)
+        val clusterTexts = clusters.mapIndexedNotNull { ci, cluster -> clusterSourceText(cluster, ci, sourceLang) }
+        return PageClusters(sourceLang, crossReads, clusterTexts)
+    }
 
-                    // Skip text that isn't in a source script we translate. All our
-                    // sources are CJK, so a cluster with no CJK characters is not
-                    // ours to translate — e.g. already-English captions/SFX, text the
-                    // scanlator localized, or text on a page whose language was
-                    // mis-detected (English wrongly reported as zh). Leaving it
-                    // untouched avoids re-rendering identical text (which looks worse
-                    // than the original).
-                    if (!containsSourceScript(original)) {
-                        tlog(TAG) { "  cluster[$ci] skipped (no CJK source script): 「$original」" }
-                        return@async null
-                    }
-
-                    val translated = runCatching { translateProtected(provider, original, sourceLang, targetLang) }
-                        .onFailure { Log.w(TAG, "  cluster[$ci] translate failed: ${it.message}") }
-                        .getOrDefault(original)
-                    tlog(TAG) {
-                        "  cluster[$ci] orient=$orientation linesInCluster=${sorted.size}\n" +
-                            "    original:   「$original」\n" +
-                            "    translated: 「$translated」"
-                    }
-
-                    // If the provider returned essentially the same text we changed
-                    // nothing — don't overlay it (re-drawing the original only
-                    // degrades it). Catches pass-through of already-target-language
-                    // text and untranslatable tokens.
-                    if (translated.isBlank() || translated.trim().equals(original.trim(), ignoreCase = true)) {
-                        tlog(TAG) { "  cluster[$ci] skipped (translation unchanged): 「$original」" }
-                        return@async null
-                    }
-
-                    val rawBox = sorted.unionBox()
-                    val (renderBox, renderAngle) = if (orientation == Orientation.VERTICAL) {
-                        boundedTransposeRect(rawBox, bitmap.width, bitmap.height) to 0f
-                    } else {
-                        rawBox to sorted.medianAngle()
-                    }
-                    // Per-line masks — tight around the actual ink, slightly
-                    // inflated to cover anti-aliased character edges. Inflate by
-                    // the glyph size (the box's short side): a vertical column's
-                    // height is its length, which over-erased bubble borders.
-                    val masks = (sorted + crossReads.filter { Rect.intersects(it.box, rawBox) }).map { line ->
-                        val inflate = (min(line.box.width(), line.box.height()) * MASK_INFLATE_RATIO)
-                            .toInt()
-                            .coerceAtLeast(MASK_INFLATE_MIN_PX)
-                        Rect(line.box).apply { inset(-inflate, -inflate) }
-                    }
-                    TranslatedBlock(
-                        originalText = original,
-                        translatedText = translated,
-                        boundingBox = renderBox,
-                        maskRects = masks,
-                        angle = renderAngle,
-                        sourceLang = sourceLang,
-                        isVertical = orientation == Orientation.VERTICAL,
-                    )
-                }
-            }.mapNotNull { it.await() }
+    private suspend fun translateClusters(
+        clusterTexts: List<ClusterText>,
+        crossReads: List<LineInfo>,
+        sourceLang: String,
+        bitmap: Bitmap,
+        targetLang: String,
+    ): List<TranslatedBlock> {
+        val provider = providerFor(sourceLang)
+        val ordered = clusterTexts.sortedInPageReadingOrder(sourceLang)
+        val translatedTexts = translateAllProtected(provider, ordered.map { it.original }, sourceLang, targetLang)
+        return ordered.mapIndexedNotNull { ci, clusterText ->
+            translatedBlock(clusterText, translatedTexts[ci], ci, crossReads, bitmap, sourceLang)
         }
+    }
+
+    private fun clusterSourceText(cluster: Cluster, index: Int, sourceLang: String): ClusterText? {
+        val orientation = cluster.orientation
+        val sorted = cluster.lines.sortedInReadingOrder(orientation)
+        // Furigana read as their own thin lines would add each reading a
+        // second time to the source ("本当ほんとう"). Keep them as masks only.
+        val furigana = if (sourceLang == TranslateLanguage.JAPANESE) {
+            sorted.furigana(orientation)
+        } else {
+            emptySet()
+        }
+        val textLines = sorted.filterNot { it in furigana }.ifEmpty { sorted }
+        if (furigana.isNotEmpty()) {
+            tlog(TAG) {
+                "  cluster[$index] furigana kept out of the text: ${furigana.joinToString { "「${it.text}」" }}"
+            }
+        }
+        val original = SourceScript.joinLines(textLines.map { it.text }, sourceLang)
+
+        // Skip text that isn't in a source script we translate. All our
+        // sources are CJK, so a cluster with no CJK characters is not
+        // ours to translate — e.g. already-English captions/SFX, text the
+        // scanlator localized, or text on a page whose language was
+        // mis-detected (English wrongly reported as zh). Leaving it
+        // untouched avoids re-rendering identical text (which looks worse
+        // than the original).
+        if (!containsSourceScript(original)) {
+            tlog(TAG) { "  cluster[$index] skipped (no CJK source script): 「$original」" }
+            return null
+        }
+        return ClusterText(orientation, sorted, original, sorted.unionBox())
+    }
+
+    /**
+     * Page reading order: bands by vertical span, left to right — or right to
+     * left for Japanese, whose panels read that way.
+     */
+    private fun List<ClusterText>.sortedInPageReadingOrder(sourceLang: String): List<ClusterText> {
+        val japanese = sourceLang == TranslateLanguage.JAPANESE
+        return sortedInBands(
+            across = { it.box.top..it.box.bottom },
+            along = { if (japanese) -it.box.right else it.box.left },
+            bandsReversed = false,
+        )
+    }
+
+    private fun translatedBlock(
+        clusterText: ClusterText,
+        translated: String,
+        index: Int,
+        crossReads: List<LineInfo>,
+        bitmap: Bitmap,
+        sourceLang: String,
+    ): TranslatedBlock? {
+        tlog(TAG) {
+            "  cluster[$index] orient=${clusterText.orientation} linesInCluster=${clusterText.sortedLines.size}\n" +
+                "    original:   「${clusterText.original}」\n" +
+                "    translated: 「$translated」"
+        }
+
+        // If the provider returned essentially the same text we changed
+        // nothing — don't overlay it (re-drawing the original only
+        // degrades it). Catches pass-through of already-target-language
+        // text and untranslatable tokens.
+        if (translated.isBlank() || translated.trim().equals(clusterText.original.trim(), ignoreCase = true)) {
+            tlog(TAG) { "  cluster[$index] skipped (translation unchanged): 「${clusterText.original}」" }
+            return null
+        }
+
+        val rawBox = clusterText.box
+        val (renderBox, renderAngle) = if (clusterText.orientation == Orientation.VERTICAL) {
+            boundedTransposeRect(rawBox, bitmap.width, bitmap.height) to 0f
+        } else {
+            rawBox to clusterText.sortedLines.medianAngle()
+        }
+        // Per-line masks — tight around the actual ink, slightly
+        // inflated to cover anti-aliased character edges. Inflate by
+        // the glyph size (the box's short side): a vertical column's
+        // height is its length, which over-erased bubble borders.
+        val masks = (clusterText.sortedLines + crossReads.filter { Rect.intersects(it.box, rawBox) }).map { line ->
+            val inflate = (min(line.box.width(), line.box.height()) * MASK_INFLATE_RATIO)
+                .toInt()
+                .coerceAtLeast(MASK_INFLATE_MIN_PX)
+            Rect(line.box).apply { inset(-inflate, -inflate) }
+        }
+        return TranslatedBlock(
+            originalText = clusterText.original,
+            translatedText = translated,
+            boundingBox = renderBox,
+            maskRects = masks,
+            angle = renderAngle,
+            sourceLang = sourceLang,
+            isVertical = clusterText.orientation == Orientation.VERTICAL,
+        )
     }
 
     /**
@@ -442,6 +527,13 @@ object TranslationEngine {
     private data class Cluster(
         val lines: List<LineInfo>,
         val orientation: Orientation,
+    )
+
+    private class ClusterText(
+        val orientation: Orientation,
+        val sortedLines: List<LineInfo>,
+        val original: String,
+        val box: Rect,
     )
 
     private fun clusterLines(lines: List<LineInfo>): List<Cluster> {

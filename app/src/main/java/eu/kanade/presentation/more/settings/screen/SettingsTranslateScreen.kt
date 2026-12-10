@@ -238,6 +238,7 @@ data object SettingsTranslateScreen : SearchableSettings {
         "mlkit" -> stringResource(MR.strings.translate_provider_hint_mlkit)
         "opus" -> stringResource(MR.strings.translate_provider_hint_opus)
         "opus-light" -> stringResource(MR.strings.translate_provider_hint_opus_light)
+        "translategemma" -> stringResource(MR.strings.translate_provider_hint_translategemma)
         else -> null
     }
 
