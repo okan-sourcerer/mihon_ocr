@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader.overlay
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -17,7 +16,6 @@ import android.util.AttributeSet
 import android.util.Log
 import android.util.TypedValue
 import android.view.View
-import android.view.animation.LinearInterpolator
 import eu.kanade.tachiyomi.core.translate.TranslatedBlock
 import eu.kanade.tachiyomi.core.translate.VerticalAlign
 import kotlinx.coroutines.CoroutineScope
@@ -137,16 +135,20 @@ class TranslationOverlayView @JvmOverloads constructor(
 
     private var isLoading = false
     private var spinnerAngle = 0f
-    private val spinnerAnimator: ValueAnimator =
-        ValueAnimator.ofFloat(0f, 360f).apply {
-            duration = 900L
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
-            addUpdateListener {
-                spinnerAngle = it.animatedValue as Float
-                invalidate()
-            }
+
+    // Stepped, not animated: redrawing this page-sized view every frame takes processor time the translator needs.
+    private val spinnerRunnable = object : Runnable {
+        override fun run() {
+            spinnerAngle = (spinnerAngle + SPINNER_STEP_DEGREES) % 360f
+            invalidate()
+            postDelayed(this, SPINNER_STEP_MS)
         }
+    }
+
+    private fun startSpinner() {
+        removeCallbacks(spinnerRunnable)
+        post(spinnerRunnable)
+    }
 
     init {
         setWillNotDraw(false)
@@ -163,20 +165,25 @@ class TranslationOverlayView @JvmOverloads constructor(
     fun showLoading() {
         if (isLoading) return
         isLoading = true
-        if (!spinnerAnimator.isStarted) spinnerAnimator.start()
+        startSpinner()
         invalidate()
     }
 
     fun hideLoading() {
         if (!isLoading) return
         isLoading = false
-        spinnerAnimator.cancel()
+        removeCallbacks(spinnerRunnable)
         invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (isLoading) startSpinner()
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        spinnerAnimator.cancel()
+        removeCallbacks(spinnerRunnable)
         // NOTE: do NOT clear items / recycle patches here. RecyclerView
         // temporarily detaches item views during normal scroll caching, and
         // the view is reattached without a rebind — clearing here would wipe a
@@ -1135,6 +1142,8 @@ class TranslationOverlayView @JvmOverloads constructor(
         // at Z=0, so any positive value wins the draw order; kept comfortably
         // above 0 to survive any future elevation on sibling views.
         private const val OVERLAY_TRANSLATION_Z = 100f
+        private const val SPINNER_STEP_DEGREES = 30f
+        private const val SPINNER_STEP_MS = 125L
         private const val RING_THICKNESS_PX = 4
         private const val MAX_SAMPLES_PER_BLOCK = 256
 
