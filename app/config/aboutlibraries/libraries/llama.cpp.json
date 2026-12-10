@@ -1,0 +1,15 @@
+{
+  "uniqueId": "ggml-org:llama.cpp",
+  "artifactVersion": "1.1.1",
+  "name": "llama.cpp",
+  "description": "LLM inference in C/C++, used to run TranslateGemma on the device.",
+  "website": "https://github.com/ggml-org/llama.cpp",
+  "developers": [
+    {
+      "name": "The ggml authors"
+    }
+  ],
+  "licenses": [
+    "MIT"
+  ]
+}

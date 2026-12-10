@@ -181,6 +181,13 @@ android {
     }
 }
 
+// Native libraries such as llama.cpp aren't Gradle dependencies.
+aboutLibraries {
+    collect {
+        configPath.set(file("config/aboutlibraries"))
+    }
+}
+
 kotlin {
     compilerOptions {
         freeCompilerArgs.addAll(
