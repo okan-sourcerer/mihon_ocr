@@ -29,7 +29,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -378,9 +380,14 @@ class WebtoonPageHolder(
                 scheduleMatrixSettle()
                 tryPushPending()
             } finally {
-                // Keep the spinner up while a result is still pending a matrix;
-                // tryPushPending() hides it once actually drawn.
-                if (pendingBlocks == null) overlay.hideLoading()
+                // A cancelled job's finally can run after a re-attach started a newer job,
+                // which owns the spinner now.
+                val ownJob = currentCoroutineContext()[Job]
+                if ((translationJob == null || translationJob === ownJob) && pendingBlocks == null) {
+                    // Keep the spinner up while a result is still pending a matrix;
+                    // tryPushPending() hides it once actually drawn.
+                    overlay.hideLoading()
+                }
             }
         }
     }
@@ -402,6 +409,20 @@ class WebtoonPageHolder(
 
         /** Backoff between OCR retries (multiplied by attempt number). */
         private const val RETRY_BACKOFF_MS = 250L
+    }
+
+    /**
+     * Cancels an in-flight translation for a page scrolled out of view, so the single
+     * translation slot isn't spent on pages nobody is looking at. Finished or pending
+     * results are kept: they're already paid for.
+     */
+    fun pauseTranslation() {
+        val activePage = page ?: return
+        if (translationJob?.isActive != true) return
+        if (translatedFor === activePage || pendingBlocks != null) return
+        translationJob?.cancel()
+        translationJob = null
+        translationOverlay?.hideLoading()
     }
 
     fun clearTranslation() {

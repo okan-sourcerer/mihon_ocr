@@ -101,6 +101,18 @@ class WebtoonAdapter(
         }
     }
 
+    override fun onViewAttachedToWindow(holder: RecyclerView.ViewHolder) {
+        super.onViewAttachedToWindow(holder)
+        if (viewer.activity.viewModel.translateEnabled.value) {
+            (holder as? WebtoonPageHolder)?.triggerTranslation()
+        }
+    }
+
+    override fun onViewDetachedFromWindow(holder: RecyclerView.ViewHolder) {
+        super.onViewDetachedFromWindow(holder)
+        (holder as? WebtoonPageHolder)?.pauseTranslation()
+    }
+
     /**
      * Diff util callback used to dispatch delta updates instead of full dataset changes.
      */
