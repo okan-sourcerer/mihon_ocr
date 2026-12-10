@@ -64,6 +64,12 @@ internal object LlmPrompt {
     val targets: List<String> = languages.keys.toList()
 
     // Examples of another language end up in the translation, so each source gets its own.
+    private val honorificExamples = mapOf(
+        "ko" to "-ssi, sunbae or oppa",
+        "ja" to "-san, -kun or senpai",
+        "zh" to "shixiong or gege",
+    )
+
     private val turnMarkers = listOf("<start_of_turn>", "<end_of_turn>")
 
     private val numberedLine = Regex("^(\\d+)[.)]\\s*(.*)$")
@@ -80,6 +86,7 @@ internal object LlmPrompt {
         texts: List<String>,
         source: String,
         target: String,
+        keepHonorifics: Boolean,
         characters: List<SeriesCharacter> = emptyList(),
     ): LlmRequest {
         val from = languages.getValue(source)
@@ -104,6 +111,11 @@ internal object LlmPrompt {
             }
             " Use the right pronouns for these characters: $sentences"
         }
+        val honorificInstruction = if (keepHonorifics) {
+            "keep romanized honorifics such as ${honorificExamples.getValue(source)} as written, "
+        } else {
+            ""
+        }
         val instructions = buildString {
             appendLine("<start_of_turn>user")
             appendLine(
@@ -113,7 +125,7 @@ internal object LlmPrompt {
                 "The text is numbered speech bubbles and captions from one page of a comic, in reading order. " +
                     "Translate it as natural comic dialogue: keep it short, " +
                     "keep the speaker's tone (rude stays rude, casual stays casual), " +
-                    "keep romanized honorifics such as -san, sunbae or oppa as written, " +
+                    honorificInstruction +
                     "and keep the numbering.$characterInstruction",
             )
         }

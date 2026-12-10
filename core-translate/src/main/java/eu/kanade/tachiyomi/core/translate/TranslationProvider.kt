@@ -118,11 +118,14 @@ interface TranslationProvider {
     /**
      * Translate one page's bubbles, given in reading order, returning the same
      * size and order. A text that fails to translate comes back unchanged.
+     *
+     * @param keepHonorifics the texts hold romanized honorifics and genre terms that should stay.
      */
     suspend fun translateAll(
         texts: List<String>,
         source: String,
         target: String,
+        keepHonorifics: Boolean,
         characters: List<SeriesCharacter> = emptyList(),
     ): List<String> {
         return coroutineScope {

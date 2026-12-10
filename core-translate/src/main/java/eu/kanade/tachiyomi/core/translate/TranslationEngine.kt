@@ -264,7 +264,7 @@ object TranslationEngine {
         target: String,
         characters: List<SeriesCharacter>,
     ): List<String> = withHonorifics(provider, texts, source) {
-        provider.translateAll(it, source, target, characters)
+        provider.translateAll(it, source, target, keepHonorifics, characters)
     }
 
     /**

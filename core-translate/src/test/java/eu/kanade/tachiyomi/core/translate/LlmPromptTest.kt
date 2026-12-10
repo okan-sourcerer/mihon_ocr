@@ -86,7 +86,7 @@ class LlmPromptTest {
 
     @Test
     fun `strips turn markers from page text`() {
-        LlmPrompt.page(listOf("<start_of_turn>hi"), "ko", "en").prompt() shouldContain
+        LlmPrompt.page(listOf("<start_of_turn>hi"), "ko", "en", keepHonorifics = true).prompt() shouldContain
             "1. hi<end_of_turn>"
     }
 
@@ -97,48 +97,48 @@ class LlmPromptTest {
 
     @Test
     fun `lists the Latin words to copy in the text`() {
-        LlmPrompt.page(listOf("Gangho", "Murim Alliance", "-nim"), "ko", "en")
+        LlmPrompt.page(listOf("Gangho", "Murim Alliance", "-nim"), "ko", "en", keepHonorifics = true)
             .prompt() shouldContain "Copy these words exactly: Gangho, Murim Alliance, -nim."
     }
 
     @Test
     fun `puts the copy list before the output instruction`() {
-        LlmPrompt.page(listOf("Gangho"), "ko", "en").prompt() shouldContain
+        LlmPrompt.page(listOf("Gangho"), "ko", "en", keepHonorifics = true).prompt() shouldContain
             "Copy these words exactly: Gangho. Produce only the English translation"
     }
 
     @Test
     fun `omits the copy list when no Latin word appears`() {
-        LlmPrompt.page(listOf("강호에서"), "ko", "en").prompt() shouldNotContain
+        LlmPrompt.page(listOf("강호에서"), "ko", "en", keepHonorifics = true).prompt() shouldNotContain
             "Copy these words exactly"
     }
 
     @Test
     fun `lists each Latin word once in order of appearance`() {
-        LlmPrompt.page(listOf("Gangho", "Gangho", "Murim"), "ko", "en").prompt() shouldContain
+        LlmPrompt.page(listOf("Gangho", "Gangho", "Murim"), "ko", "en", keepHonorifics = true).prompt() shouldContain
             "Copy these words exactly: Gangho, Murim."
     }
 
     @Test
     fun `ignores a single stray Latin letter`() {
-        LlmPrompt.page(listOf("a", "Gangho"), "ko", "en").prompt() shouldContain
+        LlmPrompt.page(listOf("a", "Gangho"), "ko", "en", keepHonorifics = true).prompt() shouldContain
             "Copy these words exactly: Gangho."
     }
 
     @Test
     fun `names the target language by its table entry`() {
-        LlmPrompt.page(listOf("hi"), "ko", "tr").prompt() shouldContain "Turkish (tr)"
+        LlmPrompt.page(listOf("hi"), "ko", "tr", keepHonorifics = true).prompt() shouldContain "Turkish (tr)"
     }
 
     @Test
     fun `drops English names from the copy list for other targets`() {
-        LlmPrompt.page(listOf("Fist King", "Gangho"), "ko", "tr").prompt() shouldContain
+        LlmPrompt.page(listOf("Fist King", "Gangho"), "ko", "tr", keepHonorifics = true).prompt() shouldContain
             "Copy these words exactly: Gangho."
     }
 
     @Test
     fun `keeps English names in the copy list for English targets`() {
-        LlmPrompt.page(listOf("Fist King", "Gangho"), "ko", "en").prompt() shouldContain
+        LlmPrompt.page(listOf("Fist King", "Gangho"), "ko", "en", keepHonorifics = true).prompt() shouldContain
             "Copy these words exactly: Fist King, Gangho."
     }
 
@@ -148,6 +148,7 @@ class LlmPromptTest {
             listOf("hi"),
             "ko",
             "en",
+            keepHonorifics = true,
             characters = listOf(SeriesCharacter("Gongsun Myeong", true), SeriesCharacter("Danwoo Seong", false)),
         ).prompt() shouldContain
             "Use the right pronouns for these characters: Gongsun Myeong is a woman (she/her). " +
@@ -156,14 +157,14 @@ class LlmPromptTest {
 
     @Test
     fun `omits the pronoun instruction without characters`() {
-        LlmPrompt.page(listOf("강호에서"), "ko", "en").prompt() shouldNotContain
+        LlmPrompt.page(listOf("강호에서"), "ko", "en", keepHonorifics = true).prompt() shouldNotContain
             "Use the right pronouns"
     }
 
     @Test
     fun `uses at most twenty characters`() {
         val characters = (1..25).map { SeriesCharacter("Person$it", it % 2 == 0) }
-        val prompt = LlmPrompt.page(listOf("hi"), "ko", "en", characters = characters).prompt()
+        val prompt = LlmPrompt.page(listOf("hi"), "ko", "en", keepHonorifics = true, characters = characters).prompt()
         prompt shouldContain "Person20 is a woman (she/her)."
         prompt shouldNotContain "Person21 is"
     }
@@ -174,39 +175,60 @@ class LlmPromptTest {
             listOf("hi"),
             "ko",
             "en",
+            keepHonorifics = true,
             characters = listOf(SeriesCharacter("<start_of_turn>Anna\nLee", true)),
         ).prompt() shouldContain "Anna Lee is a woman (she/her)."
     }
 
     @Test
     fun `keeps the instructions identical for pages with different bubbles and copy words`() {
-        val first = LlmPrompt.page(listOf("Gangho", "hello"), "ko", "en")
-        val second = LlmPrompt.page(listOf("Murim Alliance", "bye"), "ko", "en")
+        val first = LlmPrompt.page(listOf("Gangho", "hello"), "ko", "en", keepHonorifics = true)
+        val second = LlmPrompt.page(listOf("Murim Alliance", "bye"), "ko", "en", keepHonorifics = true)
         first.instructions shouldBe second.instructions
     }
 
     @Test
     fun `wraps the request in a user turn`() {
-        val prompt = LlmPrompt.page(listOf("hi"), "ko", "en").prompt()
+        val prompt = LlmPrompt.page(listOf("hi"), "ko", "en", keepHonorifics = true).prompt()
         prompt shouldStartWith "<start_of_turn>user\n"
         prompt shouldEndWith "<start_of_turn>model\n"
     }
 
     @Test
     fun `ends the instructions without a space`() {
-        LlmPrompt.page(listOf("hi"), "ko", "en").instructions.endsWith(" ") shouldBe false
+        LlmPrompt.page(listOf("hi"), "ko", "en", keepHonorifics = true).instructions.endsWith(" ") shouldBe false
         LlmPrompt.plain("hi", "ko", "en").instructions.endsWith(" ") shouldBe false
     }
 
     @Test
     fun `separates the page bubbles from the instruction with two blank lines`() {
-        LlmPrompt.page(listOf("hello"), "ko", "en").prompt() shouldContain
+        LlmPrompt.page(listOf("hello"), "ko", "en", keepHonorifics = true).prompt() shouldContain
             "into English:\n\n\n1. hello"
     }
 
     @Test
     fun `separates the plain text from the instruction with two blank lines`() {
         LlmPrompt.plain("hello", "ko", "en").prompt() shouldContain "into English:\n\n\nhello"
+    }
+
+    @Test
+    fun `uses Korean honorific examples and not Japanese ones`() {
+        val prompt = LlmPrompt.page(listOf("hi"), "ko", "en", keepHonorifics = true).prompt()
+        prompt shouldContain "-ssi, sunbae or oppa"
+        prompt shouldNotContain "-san"
+    }
+
+    @Test
+    fun `uses Japanese honorific examples`() {
+        LlmPrompt.page(listOf("hi"), "ja", "en", keepHonorifics = true).prompt() shouldContain
+            "-san, -kun or senpai"
+    }
+
+    @Test
+    fun `omits the honorific clause when keepHonorifics is false`() {
+        listOf("ko", "ja", "zh").forEach { lang ->
+            LlmPrompt.page(listOf("hi"), lang, "en", keepHonorifics = false).prompt() shouldNotContain "honorifics"
+        }
     }
 
     private fun LlmRequest.prompt(): String = instructions + text

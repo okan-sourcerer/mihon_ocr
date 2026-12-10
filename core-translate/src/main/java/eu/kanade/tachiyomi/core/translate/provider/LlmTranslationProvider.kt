@@ -90,6 +90,7 @@ internal class LlmTranslationProvider : TranslationProvider {
         texts: List<String>,
         source: String,
         target: String,
+        keepHonorifics: Boolean,
         characters: List<SeriesCharacter>,
     ): List<String> {
         if (texts.isEmpty()) return texts
@@ -99,7 +100,7 @@ internal class LlmTranslationProvider : TranslationProvider {
             val bubbles = MutableList<String?>(texts.size) { null }
             LlmPrompt.batches(texts, maxInputChars).forEach { range ->
                 val page = texts.subList(range.first, range.last + 1)
-                generatePage(active, page, source, target, characters).forEachIndexed { index, bubble ->
+                generatePage(active, page, source, target, keepHonorifics, characters).forEachIndexed { index, bubble ->
                     if (bubble != null) {
                         bubbles[range.first + index] = bubble
                     }
@@ -112,6 +113,7 @@ internal class LlmTranslationProvider : TranslationProvider {
                     listOf(texts[index]),
                     source,
                     target,
+                    keepHonorifics,
                     characters,
                 ).firstOrNull()
             }
@@ -175,10 +177,11 @@ internal class LlmTranslationProvider : TranslationProvider {
         texts: List<String>,
         source: String,
         target: String,
+        keepHonorifics: Boolean,
         characters: List<SeriesCharacter>,
     ): List<String?> {
         val output = try {
-            active.generate(LlmPrompt.page(texts, source, target, characters), MAX_TOKENS)
+            active.generate(LlmPrompt.page(texts, source, target, keepHonorifics, characters), MAX_TOKENS)
         } catch (error: CancellationException) {
             throw error
         } catch (error: IllegalStateException) {
